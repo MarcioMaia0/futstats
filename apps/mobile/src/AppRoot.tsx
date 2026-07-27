@@ -1,5 +1,8 @@
-import { RobotoSlab_700Bold } from '@expo-google-fonts/roboto-slab';
 import { SedgwickAve_400Regular, useFonts } from '@expo-google-fonts/sedgwick-ave';
+import {
+  SofiaSansExtraCondensed_400Regular,
+  SofiaSansExtraCondensed_700Bold,
+} from '@expo-google-fonts/sofia-sans-extra-condensed';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { Pressable, SafeAreaView, StyleSheet, Text, View, useColorScheme } from 'react-native';
@@ -57,8 +60,9 @@ export function AppRoot() {
   const forcedScreen = getForcedScreenOverride();
   const appExperience = resolveAppExperienceTheme(preferredThemeKey);
   const [fontsLoaded, fontsError] = useFonts({
-    RobotoSlab_700Bold,
     SedgwickAve_400Regular,
+    SofiaSansExtraCondensed_400Regular,
+    SofiaSansExtraCondensed_700Bold,
   });
 
   useEffect(() => {
@@ -399,9 +403,10 @@ const styles = StyleSheet.create({
   },
   temporaryModalTitle: {
     color: defaultTheme.color.primary,
-    fontFamily: 'RobotoSlab_700Bold',
+    fontFamily: 'SofiaSansExtraCondensed_700Bold',
     fontSize: 28,
     lineHeight: 32,
+    textTransform: 'uppercase',
   },
 });
 
@@ -480,7 +485,7 @@ function getForcedScreenOverride() {
     return 'join-request-wizard';
   }
 
-  if (screen === 'join-team') {
+  if (screen === 'join-team' || screen === 'create-join-request') {
     return 'join-team';
   }
 

@@ -1,0 +1,149 @@
+create or replace function public.save_team_roster_member_config(
+  p_team_member_id uuid,
+  p_payload jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  team_member_row public.team_members%rowtype;
+  person_row public.persons%rowtype;
+  team_player_row public.team_players%rowtype;
+  gender_value text := nullif(btrim(coalesce(p_payload ->> 'gender', '')), '');
+  has_gender_key boolean := p_payload ? 'gender';
+  effective_gender_value text;
+  squad_ids uuid[] := array[]::uuid[];
+  invalid_squad_count integer := 0;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTH_REQUIRED'
+      using errcode = '28000';
+  end if;
+
+  select * into team_member_row
+  from public.team_members
+  where id = p_team_member_id;
+
+  if not found then
+    raise exception 'TEAM_MEMBER_NOT_FOUND'
+      using errcode = '23514';
+  end if;
+
+  if not public.is_team_manager(team_member_row.team_id) then
+    raise exception 'TEAM_MANAGER_REQUIRED'
+      using errcode = '42501';
+  end if;
+
+  select * into person_row
+  from public.persons
+  where id = team_member_row.person_id;
+
+  if not found then
+    raise exception 'PERSON_NOT_FOUND'
+      using errcode = '23514';
+  end if;
+
+  select * into team_player_row
+  from public.team_players
+  where team_member_id = team_member_row.id
+    and status = 'ACTIVE'
+  order by created_at
+  limit 1;
+
+  if gender_value is not null and gender_value not in ('MALE', 'FEMALE', 'NON_BINARY', 'NOT_INFORMED') then
+    raise exception 'PERSON_GENDER_INVALID'
+      using errcode = '23514';
+  end if;
+
+  effective_gender_value := case
+    when has_gender_key then gender_value
+    else person_row.gender::text
+  end;
+
+  if team_player_row.id is not null
+    and (effective_gender_value is null or effective_gender_value not in ('MALE', 'FEMALE')) then
+    raise exception 'PLAYER_PERSON_GENDER_REQUIRED'
+      using errcode = '23514';
+  end if;
+
+  if has_gender_key and person_row.gender is distinct from gender_value::public.person_gender then
+    update public.persons
+    set gender = gender_value::public.person_gender,
+        updated_at = now()
+    where id = person_row.id
+    returning * into person_row;
+  end if;
+
+  if jsonb_typeof(p_payload -> 'squad_ids') = 'array' then
+    select coalesce(array_agg(distinct value::uuid), array[]::uuid[])
+      into squad_ids
+    from jsonb_array_elements_text(p_payload -> 'squad_ids') as value;
+  end if;
+
+  if team_player_row.id is not null then
+    select count(*)
+      into invalid_squad_count
+    from unnest(squad_ids) as requested_squad_id
+    left join public.team_squads ts
+      on ts.id = requested_squad_id
+     and ts.team_id = team_member_row.team_id
+     and ts.status = 'ACTIVE'
+     and ts.gender_category in ('MALE', 'FEMALE')
+     and ts.gender_category::text = effective_gender_value
+    where ts.id is null;
+
+    if invalid_squad_count > 0 then
+      raise exception 'TEAM_SQUAD_INVALID_FOR_PLAYER_GENDER'
+        using errcode = '23514';
+    end if;
+
+    update public.team_squad_players
+    set status = 'INACTIVE',
+        left_at = coalesce(left_at, now()),
+        updated_at = now()
+    where team_player_id = team_player_row.id
+      and status = 'ACTIVE'
+      and not (team_squad_id = any(squad_ids));
+
+    insert into public.team_squad_players (
+      team_squad_id,
+      team_player_id,
+      status,
+      joined_at,
+      left_at,
+      created_by_user_id
+    )
+    select
+      requested_squad_id,
+      team_player_row.id,
+      'ACTIVE',
+      now(),
+      null,
+      auth.uid()
+    from unnest(squad_ids) as requested_squad_id
+    where not exists (
+      select 1
+      from public.team_squad_players tsp
+      where tsp.team_squad_id = requested_squad_id
+        and tsp.team_player_id = team_player_row.id
+        and tsp.status = 'ACTIVE'
+    );
+  end if;
+
+  return jsonb_build_object(
+    'team_member_id', team_member_row.id,
+    'person_id', person_row.id,
+    'person_gender', person_row.gender,
+    'team_player_id', team_player_row.id,
+    'squad_ids', squad_ids
+  );
+end;
+$$;
+
+revoke execute on function public.save_team_roster_member_config(uuid, jsonb)
+  from public, anon;
+
+grant execute on function public.save_team_roster_member_config(uuid, jsonb)
+  to authenticated;

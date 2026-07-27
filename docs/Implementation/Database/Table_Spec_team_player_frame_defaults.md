@@ -1,11 +1,13 @@
 ---
 title: Table Spec team_player_frame_defaults
 status: Draft
-version: 2.2.0
+version: 2.3.0
 owner: Product Architecture
 last_update: 2026-07-20
 related_documents:
   - Table_Spec_team_players.md
+  - Table_Spec_team_squads.md
+  - Table_Spec_team_squad_players.md
   - Table_Spec_scheduled_matches.md
   - Table_Spec_match_attendance_responses.md
   - Table_Spec_matches.md
@@ -381,6 +383,22 @@ impactam em cascata:
 - Jogadores sem linha correspondente aparecem no agrupamento "Sem quadro definido".
 - A criação rápida de jogador pode gravar esta preferência quando a modalidade/quadro for informado.
 - A aprovação de solicitação de entrada pode gravar esta preferência quando o solicitante for aprovado como jogador.
+
+## Evolução com categorias operacionais
+
+Com `team_squads`, a preferência de quadro pode precisar ser refinada por categoria.
+
+Exemplo:
+
+- mesmo jogador no Futsal Sub-15: `FIRST_FRAME`;
+- mesmo jogador no Futsal Sub-17: `SECOND_FRAME`.
+
+Evolução provável:
+
+- adicionar `team_squad_id` nullable em `team_player_frame_defaults`; ou
+- criar uma tabela nova de defaults por `team_squad_player_id`.
+
+Enquanto essa evolução não existir, `team_player_frame_defaults` continua sendo preferência por time, jogador e modalidade.
 
 ## Resumo estrutural
 

@@ -1,9 +1,9 @@
 ---
 title: Teams Domain
 status: Draft
-version: 0.8.0
+version: 0.9.0
 owner: Product Architecture
-last_update: 2026-07-09
+last_update: 2026-07-20
 related_documents:
   - ../Frontend/Screens/Create_Team_Wizard.md
   - ../Frontend/Screens/Join_Team_Search.md
@@ -11,6 +11,8 @@ related_documents:
   - ../Implementation/Database/Table_Spec_teams.md
   - ../Implementation/Database/Table_Spec_team_members.md
   - ../Implementation/Database/Table_Spec_team_players.md
+  - ../Implementation/Database/Table_Spec_team_squads.md
+  - ../Implementation/Database/Table_Spec_team_squad_players.md
   - ../Implementation/Database/Table_Spec_user_team_roles.md
   - ../Implementation/Database/Table_Spec_venues.md
   - ../Implementation/Database/Table_Spec_team_social_connections.md
@@ -35,6 +37,8 @@ Definir times como unidade central de organização.
 9. Escudo, localidade, quadra principal, cores e presença social são dados progressivos, não bloqueios do primeiro valor operacional.
 10. O time pode declarar múltiplas modalidades preferenciais sem ficar limitado a elas.
 11. Capacidade de mando é atributo estrutural do time, não atributo de uma partida.
+12. Times maiores podem possuir categorias operacionais por modalidade, idade e gênero.
+13. Categoria operacional não é outro time; ela pertence ao time principal.
 
 ## Casos de uso
 
@@ -65,6 +69,7 @@ Definir times como unidade central de organização.
 - O dominio deve distinguir:
   - pertencimento base ao time;
   - vinculo esportivo;
+  - participação em categoria operacional;
   - papel de gestao.
 - `home_match_capability` deve aceitar:
   - `HAS_HOME_VENUE`
@@ -77,17 +82,38 @@ Definir times como unidade central de organização.
 - Toda pessoa que fizer parte do time em contexto interno deve existir primeiro como `team_member`.
 - `team_members` liga `team` com `person`.
 - `team_players` nao substitui `team_members`.
+- `team_squad_players` nao substitui `team_players`.
 - `user_team_roles` nao substitui `team_members`.
 - Leituras de papel ou funcao do integrante devem considerar combinacao de camadas:
   - `team_members`
   - `team_players`
+  - `team_squad_players`
   - `user_team_roles`
+  - `team_squad_staff_assignments`
 - Nem todo `team_member` e jogador.
 - Nem todo `team_member` e gestao.
 - Se a pessoa for jogador:
   - precisa existir `player` vinculado a sua `person`;
   - o vinculo esportivo do time nasce em `team_players`.
 - Se a pessoa nao tiver `player`, ela pode continuar como integrante do time, mas nao como jogador.
+
+## Regra de categorias operacionais
+
+- `team_squads` representa categorias internas do time.
+- Uma categoria combina:
+  - modalidade;
+  - categoria etária;
+  - gênero.
+- Exemplos:
+  - Futsal Sub-15 Masculino;
+  - Futsal Sub-17 Masculino;
+  - Society Adulto Feminino.
+- `team_squads` não cria novo `team`.
+- Um jogador que atua no Sub-15 e no Sub-17 continua sendo o mesmo `person` e o mesmo `player`.
+- A participação em múltiplas categorias pertence a `team_squad_players`.
+- Para atletas, `team_squad_players` só aceita categorias `MALE` ou `FEMALE`, e o gênero da pessoa precisa coincidir com o gênero da categoria.
+- Funções internas por categoria, como comissão, diretoria ou presidência, pertencem a `team_squad_staff_assignments` e não aplicam validação de gênero da pessoa.
+- Times pequenos podem operar sem expor categorias na interface.
 
 ## Regra de visibilidade: perfil do time
 

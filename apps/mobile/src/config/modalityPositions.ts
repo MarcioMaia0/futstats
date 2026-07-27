@@ -1,4 +1,5 @@
 import type { SportModality } from '../features/teams/services/teamService';
+import { getModalityLabel } from '../features/teams/config/teamOptions';
 
 export type ModalityPositionCode =
   | 'GOALKEEPER'
@@ -84,14 +85,4 @@ export function getModalityPositionShortLabel(modality: SportModality, code: Mod
   return getModalityPositionOptions(modality).find((option) => option.code === code)?.shortLabel ?? code;
 }
 
-export function getModalityLabel(modality: SportModality): string {
-  if (modality === 'FIELD') {
-    return 'Campo';
-  }
-
-  if (modality === 'SOCIETY') {
-    return 'Society';
-  }
-
-  return 'Futsal';
-}
+export { getModalityLabel };

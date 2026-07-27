@@ -14,6 +14,9 @@ related_documents:
   - ../Implementation/Database/Table_Spec_team_modalities.md
   - ../Implementation/Database/Table_Spec_team_members.md
   - ../Implementation/Database/Table_Spec_team_players.md
+  - ../Implementation/Database/Table_Spec_team_squads.md
+  - ../Implementation/Database/Table_Spec_team_squad_players.md
+  - ../Implementation/Database/Table_Spec_team_squad_staff_assignments.md
   - ../Implementation/Database/Table_Spec_team_player_frame_defaults.md
   - ../Implementation/Database/Table_Spec_team_social_connections.md
   - ../Implementation/Database/Table_Spec_team_settings.md
@@ -47,6 +50,11 @@ POST /api/v1/teams/:team_id/members/:team_member_id/roles
 POST /api/v1/teams/:team_id/members/:team_member_id/roles/:role/revoke
 POST /api/v1/teams/:team_id/members/:team_member_id/player
 PATCH /api/v1/teams/:team_id/team-players/:team_player_id
+GET /api/v1/teams/:team_id/squads
+POST /api/v1/teams/:team_id/squads
+PATCH /api/v1/teams/:team_id/squads/:team_squad_id
+POST /api/v1/teams/:team_id/squads/:team_squad_id/players
+PATCH /api/v1/teams/:team_id/squads/:team_squad_id/players/:team_squad_player_id
 PATCH /api/v1/teams/:team_id/settings
 GET /api/v1/teams/:team_id/social-connections
 PATCH /api/v1/teams/:team_id/social-connections/:platform
@@ -76,6 +84,96 @@ Em 2026-07-20, o app mobile já usa Supabase diretamente para:
 - aprovar solicitações de entrada com papéis e, quando aplicável, modalidade/quadro do jogador.
 
 O contrato HTTP deste documento continua como referência de API futura, mas o app atual usa serviços client-side sobre Supabase enquanto a camada REST não existir.
+
+## Categorias operacionais do time
+
+Para suportar times maiores, o domínio passa a prever `team_squads`.
+
+Uma categoria operacional combina:
+
+- modalidade;
+- categoria etária;
+- gênero.
+
+Exemplos:
+
+- Futsal Sub-15 Masculino;
+- Futsal Sub-17 Masculino;
+- Society Adulto Feminino;
+- Campo Sub-12 Misto.
+
+Regras:
+
+- `teams` continua sendo a organização principal;
+- uma categoria não é outro time;
+- `person` e `player` continuam únicos;
+- um mesmo `team_player` pode participar de várias categorias por `team_squad_players`;
+- telas podem usar `team_squad_id` como contexto ativo para filtrar elenco, agenda, jogos, publicações e estatísticas;
+- times pequenos podem continuar sem expor categorias na UI.
+
+### `GET /api/v1/teams/:team_id/squads`
+
+Lista categorias operacionais do time.
+
+### `POST /api/v1/teams/:team_id/squads`
+
+Cria categoria operacional.
+
+Request conceitual:
+
+```json
+{
+  "name": "Sub-15 Masculino",
+  "modality": "FUTSAL",
+  "age_category": "SUB_15",
+  "gender_category": "MALE",
+  "display_order": 1
+}
+```
+
+### `POST /api/v1/teams/:team_id/squads/:team_squad_id/players`
+
+Vincula atleta oficial do time a uma categoria operacional.
+
+Request conceitual:
+
+```json
+{
+  "team_player_id": "uuid-team-player",
+  "default_jersey_number": 10
+}
+```
+
+Regras:
+
+- exige que `team_player_id` pertença ao mesmo time da categoria;
+- não cria novo `player`;
+- não cria novo `person`;
+- cria apenas o vínculo operacional em `team_squad_players`.
+- exige que a categoria tenha `gender_category = MALE` ou `FEMALE`;
+- exige que `persons.gender` do atleta coincida com `team_squads.gender_category`.
+
+### `POST /api/v1/teams/:team_id/squads/:team_squad_id/staff`
+
+Vincula integrante do time a uma função interna em uma categoria operacional.
+
+Request conceitual:
+
+```json
+{
+  "team_member_id": "uuid-team-member",
+  "role": "COMMITTEE"
+}
+```
+
+Regras:
+
+- exige que `team_member_id` pertença ao mesmo time da categoria;
+- não cria novo `person`;
+- não cria novo `user`;
+- não cria vínculo esportivo;
+- cria apenas o vínculo operacional em `team_squad_staff_assignments`;
+- não valida gênero da pessoa, porque comissão, diretoria e presidência podem atuar em qualquer categoria.
 
 ## Contrato prioritário
 

@@ -1,13 +1,16 @@
 ---
 title: Table Spec team_members
 status: Draft
-version: 2.0.0
+version: 2.1.0
 owner: Product Architecture
-last_update: 2026-07-10
+last_update: 2026-07-20
 related_documents:
   - Table_Spec_persons.md
   - Table_Spec_users.md
   - Table_Spec_team_players.md
+  - Table_Spec_team_squad_players.md
+  - Table_Spec_team_squads.md
+  - Table_Spec_team_squad_staff_assignments.md
   - Table_Spec_user_team_roles.md
   - Table_Spec_match_attendance_responses.md
   - ../../Domain/Teams.md
@@ -64,7 +67,9 @@ Logo:
 
 - `team_members` diz que a pessoa faz parte do time;
 - `team_players` diz se ela faz parte do elenco esportivo;
+- `team_squad_players` diz em quais categorias operacionais ela atua, quando for atleta;
 - `user_team_roles` diz se ela tem papel interno/gestão.
+- `team_squad_staff_assignments` diz em quais categorias operacionais ela atua com função interna, quando esse papel for específico de uma categoria.
 
 ## Quando nasce
 
@@ -322,6 +327,12 @@ Nome sugerido:
 - regra:
   - se a pessoa for jogador, primeiro deve existir `team_member`;
   - depois pode existir `team_player`.
+
+## Relação com categorias operacionais
+
+- `team_members` não aponta diretamente para `team_squads`;
+- a participação em categoria pertence ao atleta, via `team_squad_players`;
+- isso preserva a regra de que a pessoa pertence ao time antes de pertencer a uma categoria específica.
 
 ## Relação com `user_team_roles`
 

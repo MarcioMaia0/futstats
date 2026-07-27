@@ -38,7 +38,8 @@ module.exports = {
       fontFamily: {
         body: ["System"],
         brand: ["SedgwickAve_400Regular"],
-        slab: ["RobotoSlab_700Bold"],
+        condensed: ["SofiaSansExtraCondensed_700Bold"],
+        slab: ["SofiaSansExtraCondensed_700Bold"],
       },
     },
   },

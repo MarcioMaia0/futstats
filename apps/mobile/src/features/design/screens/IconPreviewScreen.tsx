@@ -74,7 +74,7 @@ export function IconPreviewScreen({
         <View className="flex-row items-center justify-between px-4 pb-4 pt-3" {...hookProps('icon-preview-container-header')}>
           <BackCircleButton onPress={onBack} theme={theme} {...hookProps('icon-preview-button-back')} />
           <View className="items-end gap-1" {...hookProps('icon-preview-container-header-text')}>
-            <Text className="font-slab text-[1.5rem] leading-[1.8rem]" style={{ color: theme.accentPrimary }} {...hookProps('icon-preview-text-title')}>
+            <Text className="font-slab text-[1.5rem] leading-[1.8rem] uppercase" style={{ color: theme.accentPrimary }} {...hookProps('icon-preview-text-title')}>
               Icon Preview
             </Text>
             <Text className="text-[0.85rem] leading-5" style={{ color: theme.textMuted }} {...hookProps('icon-preview-text-subtitle')}>

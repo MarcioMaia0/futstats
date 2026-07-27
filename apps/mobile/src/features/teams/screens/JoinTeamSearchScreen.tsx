@@ -2,14 +2,18 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
 import { Image, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
+import { OptionSelectField } from '../../../components/inputs/OptionSelectField';
 import { ThemedTextureBackground } from '../../../components/layout/ThemedTextureBackground';
 import { BackCircleButton } from '../../../components/navigation/BackCircleButton';
+import { PERSON_GENDER_OPTIONS, type PersonGender } from '../../../config/personGender';
 import { resolveAppExperienceTheme, type UserThemePreferenceKey } from '../../../theme/teamExperienceTheme';
 import {
   createTeamJoinRequest,
+  getCurrentPersonGender,
   searchTeamsForJoin,
   type TeamJoinRequestResult,
   type TeamJoinSearchItem,
+  updateCurrentPersonGender,
 } from '../services/teamService';
 
 type JoinTeamSearchScreenProps = {
@@ -18,7 +22,10 @@ type JoinTeamSearchScreenProps = {
   preferredThemeKey?: UserThemePreferenceKey | null;
 };
 
+type JoinModalStep = 'confirm' | 'gender' | 'intent';
+
 const MIN_QUERY_LENGTH = 2;
+const ATHLETE_PERSON_GENDER_OPTIONS = PERSON_GENDER_OPTIONS.filter((option) => option.value === 'MALE' || option.value === 'FEMALE');
 
 function hookProps(id: string) {
   return {
@@ -41,6 +48,10 @@ export function JoinTeamSearchScreen({
   const [isSearching, setIsSearching] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [currentPersonGender, setCurrentPersonGender] = useState<PersonGender | null>(null);
+  const [pendingPersonGender, setPendingPersonGender] = useState<PersonGender | null>(null);
+  const [joinModalStep, setJoinModalStep] = useState<JoinModalStep>('confirm');
+  const [modalErrorMessage, setModalErrorMessage] = useState<string | null>(null);
 
   const trimmedQuery = query.trim();
   const hasTypedQuery = trimmedQuery.length > 0;
@@ -106,6 +117,27 @@ export function JoinTeamSearchScreen({
     };
   }, [hasTypedQuery, trimmedQuery]);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const gender = await getCurrentPersonGender();
+
+        if (!cancelled) {
+          setCurrentPersonGender(gender);
+          setPendingPersonGender(gender);
+        }
+      } catch (error) {
+        console.warn('Could not fetch current person gender.', error);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   async function handleConfirmJoinRequest() {
     if (!selectedTeam) {
       return;
@@ -149,6 +181,56 @@ export function JoinTeamSearchScreen({
     }
   }
 
+  async function handleSavePersonGenderBeforeJoin() {
+    if (!selectedTeam || !pendingPersonGender) {
+      return;
+    }
+
+    try {
+      setIsSubmitting(true);
+      setModalErrorMessage(null);
+
+      const savedGender = await updateCurrentPersonGender(pendingPersonGender);
+      setCurrentPersonGender(savedGender);
+      setPendingPersonGender(savedGender);
+      setJoinModalStep('confirm');
+    } catch (error) {
+      console.warn('Could not update person gender before join request.', error);
+      setModalErrorMessage('Não foi possível salvar essa informação agora.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  function handleSelectTeam(item: TeamJoinSearchItem) {
+    setSelectedTeam(item);
+    setPendingPersonGender(currentPersonGender);
+    setJoinModalStep(currentPersonGender ? 'confirm' : 'intent');
+    setModalErrorMessage(null);
+  }
+
+  function handleSelectJoinRequestIntent(intent: 'administrative' | 'athlete') {
+    if (intent === 'administrative') {
+      setJoinModalStep('confirm');
+      setModalErrorMessage(null);
+      return;
+    }
+
+    setJoinModalStep('gender');
+    setModalErrorMessage(null);
+  }
+
+  function handleCloseJoinModal() {
+    if (isSubmitting) {
+      return;
+    }
+
+    setSelectedTeam(null);
+    setPendingPersonGender(currentPersonGender);
+    setJoinModalStep('confirm');
+    setModalErrorMessage(null);
+  }
+
   function updateTeamStateAfterValidation(mode: 'already_member' | 'pending') {
     if (!selectedTeam) {
       return;
@@ -177,7 +259,7 @@ export function JoinTeamSearchScreen({
         <View className="flex-row items-center justify-between px-4 pb-4 pt-3" {...hookProps('join-team-container-header')}>
           <BackCircleButton onPress={onBack} theme={theme} {...hookProps('join-team-button-back')} />
           <Text
-            className="font-slab text-[1.5rem] leading-[1.8rem]"
+            className="font-slab text-[1.5rem] leading-[1.8rem] uppercase"
             style={{ color: theme.accentPrimary }}
             {...hookProps('join-team-text-header')}
           >
@@ -199,7 +281,7 @@ export function JoinTeamSearchScreen({
           >
             <View className="gap-2" {...hookProps('join-team-container-copy')}>
               <Text
-                className="font-slab text-[1.5rem] leading-[1.8rem]"
+                className="font-slab text-[1.5rem] leading-[1.8rem] uppercase"
                 style={{ color: theme.accentPrimary }}
                 {...hookProps('join-team-text-title')}
               >
@@ -278,7 +360,7 @@ export function JoinTeamSearchScreen({
             {...hookProps('join-team-card-results')}
           >
             <Text
-              className="font-slab text-[1.3rem] leading-[1.6rem]"
+              className="font-slab text-[1.3rem] leading-[1.6rem] uppercase"
               style={{ color: theme.accentPrimary }}
               {...hookProps('join-team-text-results-title')}
             >
@@ -318,7 +400,7 @@ export function JoinTeamSearchScreen({
                     className="rounded-[22px] border p-4"
                     disabled={disabled}
                     key={item.team_id}
-                    onPress={() => setSelectedTeam(item)}
+                    onPress={() => handleSelectTeam(item)}
                     style={{
                       backgroundColor: theme.surfaceBase,
                       borderColor: disabled ? theme.borderDefault : theme.accentPrimary,
@@ -388,7 +470,7 @@ export function JoinTeamSearchScreen({
           ) : null}
         </ScrollView>
 
-        <Modal animationType="fade" transparent visible={selectedTeam !== null} onRequestClose={() => setSelectedTeam(null)}>
+        <Modal animationType="fade" transparent visible={selectedTeam !== null} onRequestClose={handleCloseJoinModal}>
           <View className="flex-1 items-center justify-center bg-black/75 px-4" {...hookProps('join-team-modal-overlay')}>
             {selectedTeam ? (
               <View
@@ -409,7 +491,7 @@ export function JoinTeamSearchScreen({
                     )}
                   </View>
                   <View className="min-w-0 flex-1 gap-1">
-                    <Text className="font-slab text-[1.3rem] leading-[1.6rem]" style={{ color: theme.accentPrimary }}>
+                    <Text className="font-slab text-[1.3rem] leading-[1.6rem] uppercase" style={{ color: theme.accentPrimary }}>
                       {selectedTeam.name}
                     </Text>
                     <Text className="text-[0.95rem] leading-5" style={{ color: theme.textMuted }}>
@@ -419,35 +501,123 @@ export function JoinTeamSearchScreen({
                 </View>
 
                 <Text className="text-[1rem] leading-6" style={{ color: theme.textPrimary }} {...hookProps('join-team-modal-text')}>
-                  Vamos enviar uma solicitação para você entrar nesse time. A entrada depende de aprovação da gestão.
+                  {joinModalStep === 'intent'
+                    ? 'Essa solicitação é para participar como atleta ou para uma função administrativa?'
+                    : joinModalStep === 'gender'
+                      ? 'Para solicitações como atleta, precisamos completar seu perfil antes de enviar.'
+                      : 'Vamos enviar uma solicitação para você entrar nesse time. A entrada depende de aprovação da gestão.'}
                 </Text>
 
-                <View className="gap-3" {...hookProps('join-team-modal-actions')}>
-                  <Pressable
-                    accessibilityRole="button"
-                    className="min-h-[54px] items-center justify-center rounded-[18px] px-4"
-                    disabled={isSubmitting}
-                    onPress={() => void handleConfirmJoinRequest()}
-                    style={{ backgroundColor: theme.accentPrimary, opacity: isSubmitting ? 0.6 : 1 }}
-                    {...hookProps('join-team-button-confirm-request')}
-                  >
-                    <Text className="text-[1.2rem] font-bold leading-6" style={{ color: theme.accentOnPrimary }}>
-                      {isSubmitting ? 'Enviando...' : 'Enviar solicitação'}
+                {joinModalStep === 'intent' ? (
+                  <View className="gap-3" {...hookProps('join-team-modal-container-request-intent')}>
+                    <Pressable
+                      accessibilityRole="button"
+                      className="min-h-[54px] flex-row items-center justify-between rounded-[18px] border px-4"
+                      disabled={isSubmitting}
+                      onPress={() => handleSelectJoinRequestIntent('athlete')}
+                      style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault, opacity: isSubmitting ? 0.6 : 1 }}
+                      {...hookProps('join-team-button-request-intent-athlete')}
+                    >
+                      <Text className="text-[1rem] font-bold leading-6" style={{ color: theme.textPrimary }}>
+                        Atleta
+                      </Text>
+                      <Ionicons color={theme.accentPrimary} name="chevron-forward" size={18} />
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      className="min-h-[54px] flex-row items-center justify-between rounded-[18px] border px-4"
+                      disabled={isSubmitting}
+                      onPress={() => handleSelectJoinRequestIntent('administrative')}
+                      style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault, opacity: isSubmitting ? 0.6 : 1 }}
+                      {...hookProps('join-team-button-request-intent-administrative')}
+                    >
+                      <Text className="text-[1rem] font-bold leading-6" style={{ color: theme.textPrimary }}>
+                        Administrativo
+                      </Text>
+                      <Ionicons color={theme.accentPrimary} name="chevron-forward" size={18} />
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      className="min-h-[54px] items-center justify-center rounded-[18px] border px-4"
+                      disabled={isSubmitting}
+                      onPress={handleCloseJoinModal}
+                      style={{ borderColor: theme.accentPrimary, opacity: isSubmitting ? 0.6 : 1 }}
+                      {...hookProps('join-team-button-cancel-request-intent')}
+                    >
+                      <Text className="text-[1rem] font-bold leading-6" style={{ color: theme.accentPrimary }}>
+                        Cancelar
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                {joinModalStep === 'gender' ? (
+                  <View className="gap-3" {...hookProps('join-team-modal-container-person-gender')}>
+                    <Text className="text-[1rem] leading-6" style={{ color: theme.textPrimary }} {...hookProps('join-team-modal-text-gender')}>
+                      Informe seu gênero para completar seu perfil.
                     </Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    className="min-h-[54px] items-center justify-center rounded-[18px] border px-4"
-                    disabled={isSubmitting}
-                    onPress={() => setSelectedTeam(null)}
-                    style={{ borderColor: theme.accentPrimary, opacity: isSubmitting ? 0.6 : 1 }}
-                    {...hookProps('join-team-button-cancel-request')}
-                  >
-                    <Text className="text-[1rem] font-bold leading-6" style={{ color: theme.accentPrimary }}>
-                      Cancelar
-                    </Text>
-                  </Pressable>
-                </View>
+
+                    <OptionSelectField
+                      label="Gênero da pessoa"
+                      modalTitle="Gênero da pessoa"
+                      onChange={(value) => setPendingPersonGender(value[0] ?? null)}
+                      options={ATHLETE_PERSON_GENDER_OPTIONS}
+                      placeholder="Selecionar gênero"
+                      searchEnabled={false}
+                      selectionMode="single"
+                      theme={theme}
+                      value={pendingPersonGender ? [pendingPersonGender] : []}
+                      {...hookProps('join-team-select-person-gender')}
+                    />
+                  </View>
+                ) : null}
+
+                {modalErrorMessage ? (
+                  <Text className="text-[0.9rem] leading-5" style={{ color: '#ef4444' }} {...hookProps('join-team-modal-text-error')}>
+                    {modalErrorMessage}
+                  </Text>
+                ) : null}
+
+                {joinModalStep !== 'intent' ? (
+                  <View className="gap-3" {...hookProps('join-team-modal-actions')}>
+                    <Pressable
+                      accessibilityRole="button"
+                      className="min-h-[54px] items-center justify-center rounded-[18px] px-4"
+                      disabled={isSubmitting || (joinModalStep === 'gender' && !pendingPersonGender)}
+                      onPress={() => {
+                        if (joinModalStep === 'gender') {
+                          void handleSavePersonGenderBeforeJoin();
+                          return;
+                        }
+
+                        void handleConfirmJoinRequest();
+                      }}
+                      style={{
+                        backgroundColor: theme.accentPrimary,
+                        opacity: isSubmitting || (joinModalStep === 'gender' && !pendingPersonGender) ? 0.6 : 1,
+                      }}
+                      {...hookProps('join-team-button-confirm-request')}
+                    >
+                      <Text className="text-[1.2rem] font-bold leading-6" style={{ color: theme.accentOnPrimary }}>
+                        {isSubmitting ? (joinModalStep === 'gender' ? 'Salvando...' : 'Enviando...') : joinModalStep === 'gender' ? 'Continuar' : 'Enviar solicitação'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      className="min-h-[54px] items-center justify-center rounded-[18px] border px-4"
+                      disabled={isSubmitting}
+                      onPress={handleCloseJoinModal}
+                      style={{ borderColor: theme.accentPrimary, opacity: isSubmitting ? 0.6 : 1 }}
+                      {...hookProps('join-team-button-cancel-request')}
+                    >
+                      <Text className="text-[1rem] font-bold leading-6" style={{ color: theme.accentPrimary }}>
+                        Cancelar
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
               </View>
             ) : null}
           </View>

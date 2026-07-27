@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { Image, Pressable, Text, View } from 'react-native';
 
 import type { ApprovedMembershipMode } from '../../teams/services/teamService';
+import type { PersonGender } from '../../../config/personGender';
 import type { TeamExperienceTheme } from '../../../theme/teamExperienceTheme';
 
 export type NotificationFilterKey = 'all' | 'attention' | 'team' | 'social' | 'games';
@@ -19,6 +20,7 @@ type BaseNotificationItem = {
 
 export type TeamJoinRequestCreatedNotification = BaseNotificationItem & {
   applicantAvatarUrl?: string | null;
+  applicantGender?: PersonGender | null;
   applicantName: string;
   applicantRoleLabel: string;
   applicantSubtitle?: string | null;
@@ -74,7 +76,7 @@ export function NotificationCard({ item, onPress, theme }: NotificationCardProps
   return (
     <Pressable
       accessibilityRole="button"
-      className="gap-4 rounded-[26px] border p-4"
+      className="gap-4 rounded-lg border p-4"
       onPress={() => onPress?.(item)}
       style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault }}
       {...hookProps(hookBase)}
@@ -85,10 +87,10 @@ export function NotificationCard({ item, onPress, theme }: NotificationCardProps
         <View className="min-w-0 flex-1 gap-[6px]" {...hookProps(`${hookBase}-header-content`)}>
           <View className="flex-row items-start justify-between gap-3" {...hookProps(`${hookBase}-headline-row`)}>
             <View className="min-w-0 flex-1 gap-1" {...hookProps(`${hookBase}-headline-copy`)}>
-              <Text className="text-[1.3rem] leading-[1.4rem] font-bold mb-1" style={{ color: theme.accentPrimary }} {...hookProps(`${hookBase}-title`)}>
+              <Text className="text-2xl leading-4 font-slab uppercase" style={{ color: theme.accentPrimary }} {...hookProps(`${hookBase}-title`)}>
                 {getCardTitle(item)}
               </Text>
-              <Text className="text-[0.95rem] leading-6" style={{ color: theme.textPrimary }} {...hookProps(`${hookBase}-subtitle`)}>
+              <Text className="text-lg leading-5" style={{ color: theme.textPrimary }} {...hookProps(`${hookBase}-subtitle`)}>
                 {getCardSubtitle(item, theme)}
               </Text>
             </View>

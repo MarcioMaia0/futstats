@@ -1,10 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   Image,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,12 +14,24 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 
 import logoBackground from '../../../assets/backgrounds/logo-background.png';
+import { ColorPickerModal, normalizeHexColor } from '../../../components/inputs/ColorPickerModal';
+import { ThemeToggle } from '../../../components/inputs/ThemeToggle';
 import { ImagePreviewCard } from '../../../components/media/ImagePreviewCard';
 import { BackCircleButton } from '../../../components/navigation/BackCircleButton';
 import { StepNavigationContainer } from '../../../components/navigation/StepNavigationContainer';
 import { components, typography } from '../../../theme';
 import { defaultTheme } from '../../../theme/tokens';
 import { createTemporaryImageUpload } from '../../media/services/temporaryUploadService';
+import {
+  ATHLETE_SQUAD_GENDER_CATEGORY_OPTIONS,
+  getAgeCategoryLabel,
+  getModalityLabel,
+  getSocialPlatformIcon,
+  getSocialPlatformLabel,
+  SPORT_MODALITIES,
+  TEAM_SOCIAL_PLATFORM_OPTIONS,
+  TEAM_SQUAD_CONFIG_AGE_CATEGORY_OPTIONS,
+} from '../config/teamOptions';
 import {
   createTeam,
   type CreatedTeamResult,
@@ -30,6 +40,9 @@ import {
   type ModalityFrameCount,
   type SocialPlatform,
   type SportModality,
+  type TeamSquadAgeCategory,
+  type TeamSquadConfigurationPayload,
+  type TeamSquadGenderCategory,
 } from '../services/teamService';
 import {
   fetchVenueDetails,
@@ -50,6 +63,16 @@ function hookProps(id: string) {
 }
 
 type TeamColorKey = 'firstColor' | 'secondColor' | 'thirdColor';
+type ModalitySquadConfig = {
+  categories: Partial<Record<TeamSquadAgeCategory, TeamSquadGenderCategory[]>>;
+};
+
+type SocialAccountDraft = {
+  channelUrl: string;
+  handle: string;
+  publishEnabled: boolean;
+};
+
 type WizardDraft = {
   crestUploadToken: string;
   firstColor: string;
@@ -57,8 +80,8 @@ type WizardDraft = {
   foundedMonth: string;
   foundedYear: string;
   hasPrimaryVenue: boolean;
-  instagramValue: string;
   modalityFrameCounts: Partial<Record<SportModality, ModalityFrameCount>>;
+  modalitySquadConfigs: Partial<Record<SportModality, ModalitySquadConfig>>;
   modalities: SportModality[];
   name: string;
   primaryVenue: {
@@ -76,20 +99,16 @@ type WizardDraft = {
   regionZone: string;
   secondColor: string;
   selectedSocialPlatform: SocialPlatform;
+  socialAccounts: Record<SocialPlatform, SocialAccountDraft>;
   thirdColor: string;
-  tiktokValue: string;
-  youtubeValue: string;
 };
 
 const TOTAL_STEPS = 5;
-const MODALITY_OPTIONS: SportModality[] = ['FUTSAL', 'FIELD', 'SOCIETY'];
-const SOCIAL_TABS: Array<{ label: string; platform: SocialPlatform }> = [
-  { label: 'Instagram', platform: 'INSTAGRAM' },
-  { label: 'TikTok', platform: 'TIKTOK' },
-  { label: 'YouTube', platform: 'YOUTUBE' },
-];
-const NO_COLOR_VALUE = '__NO_COLOR__';
-const COLOR_SWATCH_ROWS = buildColorSwatchRows();
+const MODALITY_OPTIONS: SportModality[] = SPORT_MODALITIES;
+const SQUAD_AGE_OPTIONS = TEAM_SQUAD_CONFIG_AGE_CATEGORY_OPTIONS;
+const SQUAD_GENDER_OPTIONS = ATHLETE_SQUAD_GENDER_CATEGORY_OPTIONS;
+const SOCIAL_TABS: Array<{ label: string; platform: SocialPlatform }> = TEAM_SOCIAL_PLATFORM_OPTIONS;
+const DEFAULT_BORDER_STYLE = { borderColor: defaultTheme.border.default };
 
 const INITIAL_DRAFT: WizardDraft = {
   crestUploadToken: '',
@@ -98,8 +117,8 @@ const INITIAL_DRAFT: WizardDraft = {
   foundedMonth: '',
   foundedYear: '',
   hasPrimaryVenue: false,
-  instagramValue: '',
   modalityFrameCounts: {},
+  modalitySquadConfigs: {},
   modalities: [],
   name: '',
   primaryVenue: {
@@ -117,9 +136,8 @@ const INITIAL_DRAFT: WizardDraft = {
   regionZone: '',
   secondColor: '',
   selectedSocialPlatform: 'INSTAGRAM',
+  socialAccounts: buildInitialSocialAccounts(),
   thirdColor: '',
-  tiktokValue: '',
-  youtubeValue: '',
 };
 
 export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardScreenProps) {
@@ -128,13 +146,14 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
   const [draft, setDraft] = useState<WizardDraft>(INITIAL_DRAFT);
   const [activeColorField, setActiveColorField] = useState<TeamColorKey | null>(null);
   const [colorDraftValue, setColorDraftValue] = useState('');
-  const [isCrestSourceModalOpen, setIsCrestSourceModalOpen] = useState(false);
+  const [categoryConfigModalModality, setCategoryConfigModalModality] = useState<SportModality | null>(null);
   const [isCrestUploading, setIsCrestUploading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isPrimaryVenueModalOpen, setIsPrimaryVenueModalOpen] = useState(false);
   const [isVenueDetailsLoading, setIsVenueDetailsLoading] = useState(false);
   const [isVenueSearchLoading, setIsVenueSearchLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [activeWizardModality, setActiveWizardModality] = useState<SportModality>('FUTSAL');
   const [step, setStep] = useState(0);
   const [selectedVenueQuery, setSelectedVenueQuery] = useState<string | null>(null);
   const [venuePredictions, setVenuePredictions] = useState<PlacePrediction[]>([]);
@@ -143,7 +162,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
   const shellWidth = Math.min(width - 32, 600);
   const backgroundLogoWidth = Math.max(width * 1.26, 360);
   const backgroundLogoHeight = Math.min(height * 0.56, backgroundLogoWidth * 1.16);
-  const socialValue = getSocialValue(draft, draft.selectedSocialPlatform);
+  const selectedSocialDraft = draft.socialAccounts[draft.selectedSocialPlatform];
   const primaryVenueSummary = useMemo(() => {
     if (!draft.primaryVenue.name.trim()) {
       return 'Nenhuma quadra principal definida ainda.';
@@ -254,33 +273,89 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
     setStep((current) => current - 1);
   }
 
-  function handleToggleModality(modality: SportModality) {
-    setDraft((current) => {
-      const isSelected = current.modalities.includes(modality);
-      const nextFrameCounts = { ...current.modalityFrameCounts };
+  function handleSelectWizardModality(modality: SportModality) {
+    setActiveWizardModality(modality);
+  }
 
-      if (isSelected) {
-        delete nextFrameCounts[modality];
-      } else {
-        nextFrameCounts[modality] = current.modalityFrameCounts[modality] ?? 1;
+  function handleOpenCategoryConfigModal(modality: SportModality) {
+    setActiveWizardModality(modality);
+    setDraft((current) => {
+      if (isModalityConfigured(current.modalitySquadConfigs[modality])) {
+        return current;
       }
 
-      return {
-        ...current,
-        modalityFrameCounts: nextFrameCounts,
-        modalities: isSelected
-          ? current.modalities.filter((item) => item !== modality)
-          : [...current.modalities, modality],
+      const nextConfigs = {
+        ...current.modalitySquadConfigs,
+        [modality]: buildDefaultModalitySquadConfig(),
       };
+
+      return syncDraftModalitiesFromConfigs({
+        ...current,
+        modalitySquadConfigs: nextConfigs,
+      });
+    });
+    setCategoryConfigModalModality(modality);
+  }
+
+  function handleToggleModalCategory(modality: SportModality, ageCategory: TeamSquadAgeCategory, value: boolean) {
+    setDraft((current) => {
+      const currentConfig = current.modalitySquadConfigs[modality] ?? { categories: {} };
+      const nextCategories = { ...currentConfig.categories };
+
+      if (value) {
+        nextCategories[ageCategory] = nextCategories[ageCategory]?.length ? nextCategories[ageCategory] : ['MALE'];
+      } else {
+        delete nextCategories[ageCategory];
+      }
+
+      const nextConfigs = {
+        ...current.modalitySquadConfigs,
+        [modality]: { categories: nextCategories },
+      };
+
+      return {
+        ...syncDraftModalitiesFromConfigs({
+          ...current,
+          modalitySquadConfigs: nextConfigs,
+        }),
+      };
+    });
+  }
+
+  function handleToggleModalCategoryGender(
+    modality: SportModality,
+    ageCategory: TeamSquadAgeCategory,
+    genderCategory: TeamSquadGenderCategory,
+    value: boolean,
+  ) {
+    setDraft((current) => {
+      const currentConfig = current.modalitySquadConfigs[modality] ?? { categories: {} };
+      const currentGenders = currentConfig.categories[ageCategory] ?? [];
+      const nextGenders = value
+        ? uniqueValues([...currentGenders, genderCategory])
+        : currentGenders.filter((item) => item !== genderCategory);
+      const nextCategories = { ...currentConfig.categories };
+
+      if (nextGenders.length) {
+        nextCategories[ageCategory] = nextGenders;
+      } else {
+        delete nextCategories[ageCategory];
+      }
+
+      const nextConfigs = {
+        ...current.modalitySquadConfigs,
+        [modality]: { categories: nextCategories },
+      };
+
+      return syncDraftModalitiesFromConfigs({
+        ...current,
+        modalitySquadConfigs: nextConfigs,
+      });
     });
   }
 
   function handleSelectModalityFrameCount(modality: SportModality, frameCount: ModalityFrameCount) {
     setDraft((current) => {
-      if (!current.modalities.includes(modality)) {
-        return current;
-      }
-
       return {
         ...current,
         modalityFrameCounts: {
@@ -291,17 +366,18 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
     });
   }
 
-  function handleChangeSocialValue(value: string) {
+  function updateSocial(platform: SocialPlatform, patch: Partial<SocialAccountDraft>) {
     setDraft((current) => {
-      if (current.selectedSocialPlatform === 'INSTAGRAM') {
-        return { ...current, instagramValue: value };
-      }
-
-      if (current.selectedSocialPlatform === 'TIKTOK') {
-        return { ...current, tiktokValue: value };
-      }
-
-      return { ...current, youtubeValue: value };
+      return {
+        ...current,
+        socialAccounts: {
+          ...current.socialAccounts,
+          [platform]: {
+            ...current.socialAccounts[platform],
+            ...patch,
+          },
+        },
+      };
     });
   }
 
@@ -352,7 +428,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
 
   function handleOpenColorPicker(field: TeamColorKey) {
     setActiveColorField(field);
-    setColorDraftValue(draft[field] || NO_COLOR_VALUE);
+    setColorDraftValue(draft[field] || '');
   }
 
   function handleCloseColorPicker() {
@@ -366,7 +442,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
     }
 
     const candidate = nextColor ?? colorDraftValue;
-    if (candidate === NO_COLOR_VALUE) {
+    if (!candidate.trim()) {
       updateDraft(activeColorField, '');
       setErrorMessage(null);
       handleCloseColorPicker();
@@ -384,34 +460,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
     handleCloseColorPicker();
   }
 
-  function handleEditCrest() {
-    if (Platform.OS === 'web') {
-      setIsCrestSourceModalOpen(true);
-      return;
-    }
-
-    Alert.alert('Adicionar escudo', 'Escolha como deseja enviar a imagem do time.', [
-      {
-        text: 'Cancelar',
-        style: 'cancel',
-      },
-      {
-        text: 'Fazer upload',
-        onPress: () => {
-          void handlePickCrestFromLibrary();
-        },
-      },
-      {
-        text: 'Usar câmera',
-        onPress: () => {
-          void handlePickCrestFromCamera();
-        },
-      },
-    ]);
-  }
-
   async function handlePickCrestFromLibrary() {
-    setIsCrestSourceModalOpen(false);
     setErrorMessage(null);
 
     const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -437,7 +486,6 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
   }
 
   async function handlePickCrestFromCamera() {
-    setIsCrestSourceModalOpen(false);
     setErrorMessage(null);
 
     const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
@@ -531,6 +579,14 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
       return;
     }
 
+    const configuredModalities = getConfiguredModalities(draft.modalitySquadConfigs);
+    const modalityWithoutFrameCount = configuredModalities.find((modality) => !draft.modalityFrameCounts[modality]);
+    if (modalityWithoutFrameCount) {
+      setErrorMessage(`Escolha a quantidade de quadros para ${getModalityLabel(modalityWithoutFrameCount)}.`);
+      setStep(3);
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
@@ -562,21 +618,22 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
       />
 
       <ScrollView className="flex-1" contentContainerClassName="grow items-center px-4 pb-8 pt-3" {...hookProps('create-team-container-scroll')}>
-        <View className="z-[1] gap-[18px]" style={{ width: shellWidth }} {...hookProps('create-team-container-shell')}>
+        <View className="z-[1] gap-4" style={{ width: shellWidth }} {...hookProps('create-team-container-shell')}>
           <View className="min-h-[42px] flex-row items-center justify-between" {...hookProps('create-team-container-header')}>
             <BackCircleButton onPress={handleGoBack} {...hookProps('create-team-button-back')} />
-            <Text className="font-slab text-[24px] leading-7 text-brand-gold" {...hookProps('create-team-text-title')}>Criar time</Text>
+            <Text className="font-slab text-4xl text-brand-gold uppercase" {...hookProps('create-team-text-title')}>Criar time</Text>
             <View className="h-[42px] w-[42px]" {...hookProps('create-team-header-spacer')} />
           </View>
 
           <StepNavigationContainer currentStep={step} totalSteps={TOTAL_STEPS}>
             <View className="gap-4 w-full" {...hookProps(`create-team-container-step-${step}`)}>
               {step === 0 && (
-                <View className="gap-[14px]" {...hookProps('create-team-step-name')}>
+                <View className="gap-5" {...hookProps('create-team-step-name')}>
                   <SectionTitle centered hookId="create-team-text-name-title" icon="shield-outline" title="Qual o nome do seu time?" />
                   <TextInput
                     autoCapitalize="words"
-                    className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                    className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
+                    style={DEFAULT_BORDER_STYLE}
                     onChangeText={(value) => updateDraft('name', value)}
                     placeholder="Ex.: Vila Nova FC"
                     placeholderTextColor={defaultTheme.text.muted}
@@ -590,13 +647,16 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
               )}
 
               {step === 1 && (
-                <View className="gap-[14px]" {...hookProps('create-team-step-crest')}>
-                  <Text className="text-center font-slab text-[24px] leading-7 text-brand-gold" {...hookProps('create-team-text-crest-title')}>Escolha o escudo do time</Text>
+                <View className="gap-5" {...hookProps('create-team-step-crest')}>
+                  <Text className="font-slab text-3xl text-brand-gold uppercase" {...hookProps('create-team-text-crest-title')}>Escolha o escudo do time</Text>
                   <View {...hookProps('create-team-card-crest-preview')}>
                     <ImagePreviewCard
+                      hookId="create-team-crest-preview"
                       imageUri={crestPreviewUrl}
                       isUploading={isCrestUploading}
-                      onEdit={handleEditCrest}
+                      onPickFromCamera={() => void handlePickCrestFromCamera()}
+                      onPickFromLibrary={() => void handlePickCrestFromLibrary()}
+                      pickerTitle={crestPreviewUrl ? 'Alterar escudo' : 'Adicionar escudo'}
                       title={crestPreviewUrl ? 'Escudo pronto para usar' : 'Escudo opcional'}
                     />
                   </View>
@@ -604,7 +664,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
               )}
 
               {step === 2 && (
-                <View className="gap-[14px]" {...hookProps('create-team-step-identity')}>
+                <View className="gap-5" {...hookProps('create-team-step-identity')}>
                   <View className="gap-3" {...hookProps('create-team-container-foundation-and-colors')}>
                     <SectionTitle icon="calendar-outline" title="Data de fundação" />
                     <Text className="text-base leading-6 text-text-muted">
@@ -618,7 +678,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                         onBlur={() => updateDraft('foundedDay', formatPartialDateSegment(draft.foundedDay))}
                         placeholder="Dia"
                         placeholderTextColor={defaultTheme.text.muted}
-                        className="min-h-[50px] w-[60px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                        className="min-h-[50px] w-[60px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
+                        style={DEFAULT_BORDER_STYLE}
                         value={draft.foundedDay}
                         {...hookProps('create-team-input-founded-day')}
                       />
@@ -629,7 +690,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                         onBlur={() => updateDraft('foundedMonth', formatPartialDateSegment(draft.foundedMonth))}
                         placeholder="Mês"
                         placeholderTextColor={defaultTheme.text.muted}
-                        className="min-h-[50px] w-[100px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                        className="min-h-[50px] w-[100px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
+                        style={DEFAULT_BORDER_STYLE}
                         value={draft.foundedMonth}
                         {...hookProps('create-team-input-founded-month')}
                       />
@@ -639,7 +701,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                         onChangeText={(value) => updateDraft('foundedYear', sanitizeNumericInput(value, 4))}
                         placeholder="Ano"
                         placeholderTextColor={defaultTheme.text.muted}
-                        className="min-h-[50px] w-[100px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                        className="min-h-[50px] w-[100px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
+                        style={DEFAULT_BORDER_STYLE}
                         value={draft.foundedYear}
                         {...hookProps('create-team-input-founded-year')}
                       />
@@ -675,7 +738,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                       onChangeText={(value) => updateDraft('firstColor', normalizeHexColor(value) ?? value)}
                       placeholder="Primeira cor"
                       placeholderTextColor={defaultTheme.text.muted}
-                      className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                      className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
+                      style={DEFAULT_BORDER_STYLE}
                       value={draft.firstColor}
                       {...hookProps('create-team-input-first-color')}
                     />
@@ -684,7 +748,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                       onChangeText={(value) => updateDraft('secondColor', normalizeHexColor(value) ?? value)}
                       placeholder="Segunda cor"
                       placeholderTextColor={defaultTheme.text.muted}
-                      className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                      className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
+                      style={DEFAULT_BORDER_STYLE}
                       value={draft.secondColor}
                       {...hookProps('create-team-input-second-color')}
                     />
@@ -693,7 +758,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                       onChangeText={(value) => updateDraft('thirdColor', normalizeHexColor(value) ?? value)}
                       placeholder="Terceira cor"
                       placeholderTextColor={defaultTheme.text.muted}
-                      className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                      className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
+                      style={DEFAULT_BORDER_STYLE}
                       value={draft.thirdColor}
                       {...hookProps('create-team-input-third-color')}
                     />
@@ -702,56 +768,63 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
               )}
 
               {step === 3 && (
-                <View className="gap-[14px]" {...hookProps('create-team-step-modalities-location')}>
+                <View className="gap-5" {...hookProps('create-team-step-modalities-location')}>
                   <View className="gap-3 mb-3" {...hookProps('create-team-container-modalities')}>
                     <SectionTitle hookId="create-team-text-modalities-title" icon="football-outline" title="Modalidades" />
-                    <View className="flex-row flex-wrap items-start gap-[10px]" {...hookProps('create-team-container-modality-options')}>
+                    <View className="flex-row items-start gap-[10px]" {...hookProps('create-team-container-modality-options')}>
                       {MODALITY_OPTIONS.map((modality) => {
-                        const isSelected = draft.modalities.includes(modality);
-                        const selectedFrameCount = draft.modalityFrameCounts[modality] ?? 1;
+                        const isActive = activeWizardModality === modality;
+                        const isConfigured = isModalityConfigured(draft.modalitySquadConfigs[modality]);
+                        const selectedFrameCount = draft.modalityFrameCounts[modality] ?? null;
 
                         return (
-                          <View className="flex-1 gap-2" key={modality} {...hookProps(`create-team-container-modality-${modality.toLowerCase()}`)}>
+                          <View className="min-w-0 flex-1 gap-2" key={modality} {...hookProps(`create-team-container-modality-${modality.toLowerCase()}`)}>
                             <Pressable
                               accessibilityRole="button"
-                              className={`rounded-full border px-[14px] py-[10px] flex-1 ${isSelected ? 'border-brand-gold bg-brand-gold' : 'border-stroke-default bg-surface-muted'}`}
-                              onPress={() => handleToggleModality(modality)}
+                              className={`min-h-[50px] w-full flex-row items-center justify-center gap-2 rounded-lg border px-[10px] py-[10px] ${isActive ? 'bg-brand-gold' : 'bg-surface-muted'}`}
+                              onPress={() => handleSelectWizardModality(modality)}
+                              style={{ borderColor: isActive ? defaultTheme.color.primary : defaultTheme.border.default }}
                               {...hookProps(`create-team-button-modality-${modality.toLowerCase()}`)}
                             >
-                              <Text className={`text-base font-bold leading-6 text-center ${isSelected ? 'text-[#17120A]' : 'text-white'}`} {...hookProps(`create-team-text-modality-${modality.toLowerCase()}`)}>
+                              <Text className={`text-center text-base font-bold leading-6 ${isActive ? 'text-[#17120A]' : 'text-white'}`} {...hookProps(`create-team-text-modality-${modality.toLowerCase()}`)}>
                                 {getModalityLabel(modality)}
                               </Text>
+                              {isConfigured ? (
+                                <Ionicons color={isActive ? '#17120A' : defaultTheme.color.primary} name="checkmark-circle" size={16} />
+                              ) : null}
                             </Pressable>
-                            {isSelected ? (
-                              <View className="gap-2" {...hookProps(`create-team-container-modality-${modality.toLowerCase()}-frame-count`)}>
+
+                            {isActive ? (
+                              <View className="gap-1" {...hookProps(`create-team-container-modality-${modality.toLowerCase()}-frame-count`)}>
                                 <View className="flex-row" {...hookProps(`create-team-container-modality-${modality.toLowerCase()}-frame-count-options`)}>
                                   {([1, 2] as const).map((frameCount) => {
                                     const isFrameCountSelected = selectedFrameCount === frameCount;
-
                                     const frameCountShapeClass =
                                       frameCount === 1
-                                        ? 'rounded-tl-[50px] rounded-bl-[50px]'
-                                        : 'rounded-tr-[50px] rounded-br-[50px]';
+                                        ? 'rounded-tl-lg rounded-bl-lg'
+                                        : 'rounded-tr-lg rounded-br-lg';
+
                                     return (
                                       <Pressable
                                         accessibilityRole="button"
-                                        className={`${frameCountShapeClass} border py-1 flex-1 ${
+                                        className={`${frameCountShapeClass} flex-1 border py-1 ${
                                           isFrameCountSelected
-                                            ? 'border-brand-gold bg-brand-gold'
-                                            : 'border-stroke-default bg-surface-muted'
+                                            ? 'bg-brand-gold'
+                                            : 'bg-surface-muted'
                                         }`}
                                         key={frameCount}
                                         onPress={() => handleSelectModalityFrameCount(modality, frameCount)}
+                                        style={{ borderColor: isFrameCountSelected ? defaultTheme.color.primary : defaultTheme.border.default }}
                                         {...hookProps(`create-team-button-modality-${modality.toLowerCase()}-frame-count-${frameCount}`)}
                                       >
-                                        <Text className={`text-base font-bold leading-6 text-center ${isFrameCountSelected ? 'text-[#17120A]' : 'text-white'}`} {...hookProps(`create-team-text-modality-${modality.toLowerCase()}-frame-count-${frameCount}`)}>
+                                        <Text className={`text-center text-base font-bold leading-6 ${isFrameCountSelected ? 'text-[#17120A]' : 'text-white'}`} {...hookProps(`create-team-text-modality-${modality.toLowerCase()}-frame-count-${frameCount}`)}>
                                           {frameCount}
                                         </Text>
                                       </Pressable>
                                     );
                                   })}
                                 </View>
-                                <Text className="text-[12px] font-bold leading-4 text-center text-text-subdued" {...hookProps(`create-team-text-modality-${modality.toLowerCase()}-frame-count-label`)}>
+                                <Text className="text-center text-base leading-4 text-text-muted" {...hookProps(`create-team-text-modality-${modality.toLowerCase()}-frame-count-label`)}>
                                   Quantidade de quadros
                                 </Text>
                               </View>
@@ -759,6 +832,39 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                           </View>
                         );
                       })}
+                    </View>
+
+                    <View className="gap-3" {...hookProps(`create-team-container-modality-${activeWizardModality.toLowerCase()}-config`)}>
+                      <View className="gap-2" {...hookProps(`create-team-container-modality-${activeWizardModality.toLowerCase()}-category-summary`)}>
+                        <Text className="text-xl font-bold leading-5 text-brand-gold" {...hookProps(`create-team-text-modality-${activeWizardModality.toLowerCase()}-category-summary-label`)}>
+                          Categorias
+                        </Text>
+                        <View className="min-h-[54px] flex-row items-center justify-between gap-3 rounded-[18px] bg-surface-muted px-3 py-2" {...hookProps(`create-team-card-modality-${activeWizardModality.toLowerCase()}-category-summary`)}>
+                          <View className="min-w-0 flex-1 flex-row flex-wrap gap-2">
+                            {getConfiguredAgeCategories(draft.modalitySquadConfigs[activeWizardModality]).length ? (
+                              getConfiguredAgeCategories(draft.modalitySquadConfigs[activeWizardModality]).map((ageCategory) => (
+                                <View className="rounded-full bg-[#111111] px-3 py-1" key={ageCategory} {...hookProps(`create-team-chip-modality-${activeWizardModality.toLowerCase()}-category-${ageCategory.toLowerCase()}`)}>
+                                  <Text className="text-lg text-text-subdued">
+                                    {getAgeCategoryLabel(ageCategory)}
+                                  </Text>
+                                </View>
+                              ))
+                            ) : (
+                              <Text className="text-lg leading-5 text-text-muted">
+                                Nenhuma categoria configurada.
+                              </Text>
+                            )}
+                          </View>
+                          <Pressable
+                            accessibilityRole="button"
+                            className="h-[42px] min-w-[42px] items-center justify-center rounded-full bg-brand-gold"
+                            onPress={() => handleOpenCategoryConfigModal(activeWizardModality)}
+                            {...hookProps(`create-team-button-modality-${activeWizardModality.toLowerCase()}-open-category-modal`)}
+                          >
+                            <Ionicons color="#17120A" name="add-outline" size={24} />
+                          </Pressable>
+                        </View>
+                      </View>
                     </View>
                   </View>
 
@@ -769,8 +875,9 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                       rightSlot={
                         <Pressable
                           accessibilityRole="switch"
-                          className={`h-[34px] w-[62px] justify-center rounded-full border px-1 ${draft.hasPrimaryVenue ? 'border-brand-gold bg-[#4D3D12]' : 'border-stroke-default bg-surface-muted'}`}
+                          className={`h-[34px] w-[62px] justify-center rounded-full border px-1 ${draft.hasPrimaryVenue ? 'bg-[#4D3D12]' : 'bg-surface-muted'}`}
                           onPress={handlePrimaryVenueToggle}
+                          style={{ borderColor: draft.hasPrimaryVenue ? defaultTheme.color.primary : defaultTheme.border.default }}
                           {...hookProps('create-team-toggle-primary-venue')}
                         >
                           <View className={`h-6 w-6 rounded-full ${draft.hasPrimaryVenue ? 'translate-x-[28px] bg-brand-gold' : 'bg-text-muted'}`} {...hookProps('create-team-toggle-primary-venue-knob')} />
@@ -812,7 +919,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                         onChangeText={(value) => updateDraft('regionState', value)}
                         placeholder="Estado"
                         placeholderTextColor={defaultTheme.text.muted}
-                        className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                        className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                        style={DEFAULT_BORDER_STYLE}
                         value={draft.regionState}
                         {...hookProps('create-team-input-region-state')}
                       />
@@ -821,7 +929,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                         onChangeText={(value) => updateDraft('regionCity', value)}
                         placeholder="Cidade"
                         placeholderTextColor={defaultTheme.text.muted}
-                        className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                        className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                        style={DEFAULT_BORDER_STYLE}
                         value={draft.regionCity}
                         {...hookProps('create-team-input-region-city')}
                       />
@@ -830,7 +939,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                         onChangeText={(value) => updateDraft('regionZone', value)}
                         placeholder="Zona ou regi?o (opcional)"
                         placeholderTextColor={defaultTheme.text.muted}
-                        className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                        className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                        style={DEFAULT_BORDER_STYLE}
                         value={draft.regionZone}
                         {...hookProps('create-team-input-region-zone')}
                       />
@@ -840,7 +950,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
               )}
 
               {step === 4 && (
-                <View className="gap-[14px]" {...hookProps('create-team-step-social')}>
+                <View className="gap-5" {...hookProps('create-team-step-social')}>
                   <View className="gap-3" {...hookProps('create-team-container-social')}>
                     <SectionTitle hookId="create-team-text-social-title" icon="share-social-outline" title="Redes sociais" />
                     <Text className="text-base leading-6 text-text-subdued" {...hookProps('create-team-text-social-helper')}>
@@ -853,9 +963,10 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                         return (
                           <Pressable
                             accessibilityRole="button"
-                            className={`min-h-[68px] flex-1 items-center justify-center rounded-[14px] border px-2 py-[10px] ${isActive ? 'border-brand-gold bg-surface-muted' : 'border-stroke-default bg-surface-muted'}`}
+                            className="min-h-[68px] flex-1 items-center justify-center rounded-lg border bg-surface-muted px-2 py-[10px]"
                             key={tab.platform}
                             onPress={() => updateDraft('selectedSocialPlatform', tab.platform)}
+                            style={{ borderColor: isActive ? defaultTheme.color.primary : defaultTheme.border.default }}
                             {...hookProps(`create-team-button-social-${tab.platform.toLowerCase()}`)}
                           >
                             <View className="items-center justify-center gap-1.5" {...hookProps(`create-team-container-social-${tab.platform.toLowerCase()}`)}>
@@ -872,26 +983,103 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                       })}
                     </View>
 
-                    <TextInput
-                      autoCapitalize="none"
-                      onChangeText={handleChangeSocialValue}
-                      placeholder={`@handle ou URL do ${getSocialPlatformLabel(draft.selectedSocialPlatform)}`}
-                      placeholderTextColor={defaultTheme.text.muted}
-                      className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
-                      value={socialValue}
-                      {...hookProps(`create-team-input-social-${draft.selectedSocialPlatform.toLowerCase()}`)}
-                    />
+                    <View
+                      className="gap-3 rounded-lg border bg-surface-muted p-4"
+                      style={DEFAULT_BORDER_STYLE}
+                      {...hookProps(`create-team-card-social-${draft.selectedSocialPlatform.toLowerCase()}`)}
+                    >
+                      <View className="flex-row items-center gap-3" {...hookProps(`create-team-container-social-${draft.selectedSocialPlatform.toLowerCase()}-header`)}>
+                        <Ionicons
+                          color={defaultTheme.color.primary}
+                          name={getSocialPlatformIcon(draft.selectedSocialPlatform)}
+                          size={22}
+                          {...hookProps(`create-team-icon-social-${draft.selectedSocialPlatform.toLowerCase()}-active`)}
+                        />
+                        <Text
+                          className="font-slab text-xl leading-6 text-brand-gold uppercase"
+                          {...hookProps(`create-team-title-social-${draft.selectedSocialPlatform.toLowerCase()}`)}
+                        >
+                          {getSocialPlatformLabel(draft.selectedSocialPlatform)}
+                        </Text>
+                      </View>
+
+                      <SocialDraftField
+                        hookId={`create-team-field-social-handle-${draft.selectedSocialPlatform.toLowerCase()}`}
+                        label="Handle ou nome público"
+                        onChangeText={(value) => updateSocial(draft.selectedSocialPlatform, { handle: value })}
+                        placeholder={`Ex.: @seu${getSocialPlatformLabel(draft.selectedSocialPlatform).toLowerCase()}`}
+                        value={selectedSocialDraft.handle}
+                      />
+
+                      <SocialDraftField
+                        hookId={`create-team-field-social-url-${draft.selectedSocialPlatform.toLowerCase()}`}
+                        label="URL pública"
+                        onChangeText={(value) => updateSocial(draft.selectedSocialPlatform, { channelUrl: value })}
+                        placeholder="https://..."
+                        value={selectedSocialDraft.channelUrl}
+                      />
+
+                      <View className="gap-2" {...hookProps(`create-team-container-social-${draft.selectedSocialPlatform.toLowerCase()}-status`)}>
+                        <Text className="text-base leading-5 text-text-subdued" {...hookProps(`create-team-text-social-${draft.selectedSocialPlatform.toLowerCase()}-status-label`)}>
+                          Status da conexão
+                        </Text>
+                        <View className="self-start rounded-lg border border-brand-gold/70 px-3 py-2" {...hookProps(`create-team-container-social-${draft.selectedSocialPlatform.toLowerCase()}-status-badge`)}>
+                          <Text className="text-base text-brand-gold" {...hookProps(`create-team-text-social-${draft.selectedSocialPlatform.toLowerCase()}-status-value`)}>
+                            Conexão pendente
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View className="flex-row flex-wrap gap-2" {...hookProps(`create-team-container-social-${draft.selectedSocialPlatform.toLowerCase()}-actions`)}>
+                        <SocialActionButton
+                          disabled
+                          hookId={`create-team-button-social-connect-${draft.selectedSocialPlatform.toLowerCase()}`}
+                          label="Conectar conta"
+                          variant="primary"
+                        />
+                        <SocialActionButton
+                          disabled
+                          hookId={`create-team-button-social-validate-${draft.selectedSocialPlatform.toLowerCase()}`}
+                          label="Validar conexão"
+                          variant="secondary"
+                        />
+                        <SocialActionButton
+                          hookId={`create-team-button-social-clear-${draft.selectedSocialPlatform.toLowerCase()}`}
+                          label="Limpar"
+                          onPress={() => updateSocial(draft.selectedSocialPlatform, { channelUrl: '', handle: '', publishEnabled: false })}
+                          variant="ghost"
+                        />
+                      </View>
+
+                      <View className="flex-row items-center justify-between gap-3 opacity-60" {...hookProps(`create-team-toggle-social-${draft.selectedSocialPlatform.toLowerCase()}-container`)}>
+                        <Text className="min-w-0 flex-1 text-base leading-6 text-white" {...hookProps(`create-team-text-social-${draft.selectedSocialPlatform.toLowerCase()}-publish`)}>
+                          Publicar eventos nesta rede
+                        </Text>
+                        <ThemeToggle
+                          activeColor={defaultTheme.color.primary}
+                          inactiveColor={defaultTheme.border.default}
+                          onValueChange={() => undefined}
+                          value={false}
+                        />
+                      </View>
+                      <Text className="text-[12px] leading-4 text-text-subdued" {...hookProps(`create-team-text-social-${draft.selectedSocialPlatform.toLowerCase()}-publish-help`)}>
+                        A conexão oficial e a publicação automática ficam disponíveis depois que o time for criado.
+                      </Text>
+                    </View>
                   </View>
                 </View>
               )}
 
-              {errorMessage && <Text className="text-center text-[13px] leading-[18px] text-[#FF7B7B]" {...hookProps('create-team-text-error')}>{errorMessage}</Text>}
+              {errorMessage && <Text className="text-center text-base leading-[18px] text-[#FF7B7B]" {...hookProps('create-team-text-error')}>{errorMessage}</Text>}
+
               <View className="gap-3" {...hookProps('create-team-container-actions')}>
                 {step < TOTAL_STEPS - 1 ? (
                   <>
-                    <Pressable accessibilityRole="button" className="min-h-[54px] items-center justify-center rounded-[18px] bg-brand-gold px-[18px]" onPress={handleAdvanceStep} {...hookProps('create-team-button-continue')}>
-                      <Text className="text-[19px] font-bold leading-6 text-[#1E1E1E]" {...hookProps('create-team-text-continue')}>Continuar</Text>
-                    </Pressable>
+                    <View className="w-full justify-center items-center mt-5">
+                      <Pressable accessibilityRole="button" className="min-h-[54px] w-[200px] items-center justify-center rounded-lg bg-brand-gold px-5" onPress={handleAdvanceStep} {...hookProps('create-team-button-continue')}>
+                        <Text className="text-xl font-bold leading-6 text-[#1E1E1E]" {...hookProps('create-team-text-continue')}>Continuar</Text>
+                      </Pressable>
+                    </View>
 
                     {step > 0 && (
                       <Pressable accessibilityRole="button" onPress={handleAdvanceStep} style={styles.skipLinkButton} {...hookProps('create-team-button-skip')}>
@@ -904,7 +1092,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                     accessibilityRole="button"
                     disabled={isSubmitting}
                     onPress={handleSubmit}
-                    className={`min-h-[54px] items-center justify-center rounded-[18px] bg-brand-gold px-[18px] ${isSubmitting ? 'opacity-65' : ''}`}
+                    className={`min-h-[54px] items-center justify-center rounded-lg bg-brand-gold px-[18px] ${isSubmitting ? 'opacity-65' : ''}`}
                     {...hookProps('create-team-button-submit')}
                   >
                     <Text className="text-[19px] font-bold leading-6 text-[#1E1E1E]" {...hookProps('create-team-text-submit')}>{isSubmitting ? 'Criando...' : 'Concluir'}</Text>
@@ -915,6 +1103,58 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
           </StepNavigationContainer>
         </View>
       </ScrollView>
+
+      <Modal
+        animationType="fade"
+        transparent
+        visible={categoryConfigModalModality !== null}
+        onRequestClose={() => setCategoryConfigModalModality(null)}
+      >
+        <View style={styles.modalBackdrop} className="p-4" {...hookProps('create-team-modal-modality-category-overlay')}>
+          {categoryConfigModalModality ? (
+            <View className="max-h-[82%] w-full max-w-[420px] gap-4 rounded-xl border bg-surface-card p-4" style={DEFAULT_BORDER_STYLE} {...hookProps(`create-team-modal-modality-${categoryConfigModalModality.toLowerCase()}-categories`)}>
+              <View className="flex-row items-start justify-between gap-3">
+                <Text className="min-w-0 flex-1 font-slab text-3xl text-brand-gold uppercase" {...hookProps('create-team-modal-modality-category-title')}>
+                  {getModalityLabel(categoryConfigModalModality)}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  className="h-9 w-9 items-center justify-center rounded-full"
+                  onPress={() => setCategoryConfigModalModality(null)}
+                  {...hookProps('create-team-button-close-modality-category-modal')}
+                >
+                  <Ionicons color={defaultTheme.text.muted} name="close-outline" size={24} />
+                </Pressable>
+              </View>
+
+              <ScrollView contentContainerClassName="gap-3 pb-1" showsVerticalScrollIndicator={false}>
+                {SQUAD_AGE_OPTIONS.map((option) => (
+                  <CategoryGenderToggleRow
+                    ageCategory={option.value}
+                    categoryLabel={option.label}
+                    config={draft.modalitySquadConfigs[categoryConfigModalModality] ?? buildDefaultModalitySquadConfig()}
+                    key={option.value}
+                    modality={categoryConfigModalModality}
+                    onToggleCategory={handleToggleModalCategory}
+                    onToggleGender={handleToggleModalCategoryGender}
+                  />
+                ))}
+              </ScrollView>
+
+              <Pressable
+                accessibilityRole="button"
+                className="min-h-[52px] items-center justify-center rounded-[18px] bg-brand-gold px-[18px]"
+                onPress={() => setCategoryConfigModalModality(null)}
+                {...hookProps('create-team-button-confirm-modality-category-modal')}
+              >
+                <Text className="text-base font-bold leading-6 text-[#17120A]">
+                  Concluir
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
 
       <Modal animationType="slide" transparent visible={isPrimaryVenueModalOpen}>
         <View style={styles.modalBackdrop} {...hookProps('create-team-modal-primary-venue-overlay')}>
@@ -931,7 +1171,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                   }}
                   placeholder="Nome da quadra"
                   placeholderTextColor={defaultTheme.text.muted}
-                  className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                  className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                  style={DEFAULT_BORDER_STYLE}
                   value={draft.primaryVenue.name}
                   {...hookProps('create-team-input-primary-venue-name')}
                 />
@@ -969,7 +1210,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                 onChangeText={(value) => updatePrimaryVenue('regionState', value)}
                 placeholder="Estado"
                 placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                style={DEFAULT_BORDER_STYLE}
                 value={draft.primaryVenue.regionState}
                 {...hookProps('create-team-input-primary-venue-region-state')}
               />
@@ -978,7 +1220,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                 onChangeText={(value) => updatePrimaryVenue('regionCity', value)}
                 placeholder="Cidade"
                 placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                style={DEFAULT_BORDER_STYLE}
                 value={draft.primaryVenue.regionCity}
                 {...hookProps('create-team-input-primary-venue-region-city')}
               />
@@ -987,7 +1230,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                 onChangeText={(value) => updatePrimaryVenue('regionZone', value)}
                 placeholder="Zona ou regi?o"
                 placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                style={DEFAULT_BORDER_STYLE}
                 value={draft.primaryVenue.regionZone}
                 {...hookProps('create-team-input-primary-venue-region-zone')}
               />
@@ -996,7 +1240,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                 onChangeText={(value) => updatePrimaryVenue('addressLine', value)}
                 placeholder="Endere?o"
                 placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                style={DEFAULT_BORDER_STYLE}
                 value={draft.primaryVenue.addressLine}
                 {...hookProps('create-team-input-primary-venue-address-line')}
               />
@@ -1004,7 +1249,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                 onChangeText={(value) => updatePrimaryVenue('addressNumber', value)}
                 placeholder="N?mero"
                 placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                style={DEFAULT_BORDER_STYLE}
                 value={draft.primaryVenue.addressNumber}
                 {...hookProps('create-team-input-primary-venue-address-number')}
               />
@@ -1013,7 +1259,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                 onChangeText={(value) => updatePrimaryVenue('addressDistrict', value)}
                 placeholder="Bairro"
                 placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                style={DEFAULT_BORDER_STYLE}
                 value={draft.primaryVenue.addressDistrict}
                 {...hookProps('create-team-input-primary-venue-address-district')}
               />
@@ -1021,7 +1268,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                 onChangeText={(value) => updatePrimaryVenue('postalCode', value)}
                 placeholder="CEP"
                 placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border border-stroke-default bg-surface-muted px-4 text-base leading-6 text-white"
+                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                style={DEFAULT_BORDER_STYLE}
                 value={draft.primaryVenue.postalCode}
                 {...hookProps('create-team-input-primary-venue-postal-code')}
               />
@@ -1039,92 +1287,15 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
         </View>
       </Modal>
 
-      <Modal
-        animationType="fade"
-        transparent
-        visible={isCrestSourceModalOpen}
-        onRequestClose={() => setIsCrestSourceModalOpen(false)}
-      >
-        <View style={styles.modalBackdrop} {...hookProps('create-team-modal-crest-source-overlay')}>
-          <View style={styles.chooserCard} {...hookProps('create-team-modal-crest-source-card')}>
-            <Text style={styles.chooserTitle} {...hookProps('create-team-modal-crest-source-title')}>Adicionar escudo</Text>
-            <Text style={styles.helperTextSmall} {...hookProps('create-team-modal-crest-source-helper')}>Escolha se prefere enviar uma imagem ou tirar uma foto agora.</Text>
-
-            <View style={styles.chooserActions} {...hookProps('create-team-modal-crest-source-actions')}>
-              <Pressable accessibilityRole="button" onPress={() => void handlePickCrestFromLibrary()} style={styles.primaryButton} {...hookProps('create-team-button-crest-upload')}>
-                <Text style={styles.primaryButtonText} {...hookProps('create-team-text-crest-upload')}>Fazer upload</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => void handlePickCrestFromCamera()} style={styles.secondaryButton} {...hookProps('create-team-button-crest-camera')}>
-                <Text style={styles.secondaryButtonText} {...hookProps('create-team-text-crest-camera')}>Usar câmera</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => setIsCrestSourceModalOpen(false)} style={styles.ghostButton} {...hookProps('create-team-button-cancel-crest-source')}>
-                <Text style={styles.ghostButtonText} {...hookProps('create-team-text-cancel-crest-source')}>Cancelar</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      <Modal
-        animationType="fade"
-        transparent
+      <ColorPickerModal
+        hookId="create-team-color-picker"
+        onApply={() => handleApplyColorSelection()}
+        onChange={setColorDraftValue}
+        onClose={handleCloseColorPicker}
+        showHexInput
+        value={colorDraftValue}
         visible={activeColorField !== null}
-        onRequestClose={handleCloseColorPicker}
-      >
-        <View style={styles.modalBackdrop} {...hookProps('create-team-modal-color-picker-overlay')}>
-          <View style={styles.chooserCard} {...hookProps('create-team-modal-color-picker-card')}>
-            <Text style={styles.chooserTitle} {...hookProps('create-team-modal-color-picker-title')}>Escolha uma cor</Text>
-
-            <View style={styles.colorPickerPanel} {...hookProps('create-team-container-color-picker-panel')}>
-              <View style={styles.colorPickerGrid} {...hookProps('create-team-container-color-picker-grid')}>
-                {COLOR_SWATCH_ROWS.map((row, rowIndex) => (
-                  <View key={`row-${rowIndex}`} style={styles.colorPickerRow} {...hookProps(`create-team-container-color-picker-row-${rowIndex}`)}>
-                    {row.map((color, colorIndex) => (
-                      <Pressable
-                        accessibilityRole="button"
-                        key={`${rowIndex}-${colorIndex}-${color}`}
-                        onPress={() => setColorDraftValue(rowIndex === 0 && colorIndex === 0 ? NO_COLOR_VALUE : color)}
-                        {...hookProps(`create-team-button-color-swatch-${rowIndex}-${colorIndex}`)}
-                        style={[
-                          styles.colorPickerSwatch,
-                          rowIndex === 0 && colorIndex === 0
-                            ? styles.colorPickerEmptySwatch
-                            : { backgroundColor: color },
-                          colorDraftValue === (rowIndex === 0 && colorIndex === 0 ? NO_COLOR_VALUE : color) &&
-                            styles.colorPickerSwatchActive,
-                        ]}
-                      >
-                        {rowIndex === 0 && colorIndex === 0 ? (
-                          <View pointerEvents="none" style={styles.colorPickerEmptyDiagonal} />
-                        ) : null}
-                      </Pressable>
-                    ))}
-                  </View>
-                ))}
-              </View>
-            </View>
-
-            <TextInput
-              autoCapitalize="characters"
-              onChangeText={setColorDraftValue}
-              placeholder="#F2AD24"
-              placeholderTextColor={defaultTheme.text.muted}
-              style={[styles.input, styles.colorHexInput]}
-              value={colorDraftValue === NO_COLOR_VALUE ? '' : colorDraftValue}
-              {...hookProps('create-team-input-color-picker-hex')}
-            />
-
-            <View style={styles.chooserActions} {...hookProps('create-team-modal-color-picker-actions')}>
-              <Pressable accessibilityRole="button" onPress={() => handleApplyColorSelection()} style={styles.primaryButton} {...hookProps('create-team-button-apply-color')}>
-                <Text style={styles.primaryButtonText} {...hookProps('create-team-text-apply-color')}>Aplicar cor</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" onPress={handleCloseColorPicker} style={styles.ghostButton} {...hookProps('create-team-button-cancel-color-picker')}>
-                <Text style={styles.ghostButtonText} {...hookProps('create-team-text-cancel-color-picker')}>Cancelar</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      />
     </View>
   );
 }
@@ -1162,15 +1333,17 @@ function buildPayload(draft: WizardDraft): CreateTeamPayload {
     payload.third_color = draft.thirdColor.trim();
   }
 
-  if (draft.modalities.length) {
-    payload.modalities = draft.modalities;
-    payload.modality_frame_counts = draft.modalities.reduce<NonNullable<CreateTeamPayload['modality_frame_counts']>>(
+  const configuredModalities = getConfiguredModalities(draft.modalitySquadConfigs);
+  if (configuredModalities.length) {
+    payload.modalities = configuredModalities;
+    payload.modality_frame_counts = configuredModalities.reduce<NonNullable<CreateTeamPayload['modality_frame_counts']>>(
       (counts, modality) => ({
         ...counts,
-        [modality]: draft.modalityFrameCounts[modality] ?? 1,
+        [modality]: draft.modalityFrameCounts[modality],
       }),
       {},
     );
+    payload.squad_configurations = buildTeamSquadConfigurationPayloads(configuredModalities, draft.modalitySquadConfigs);
   }
 
   if (draft.regionState.trim()) {
@@ -1209,25 +1382,20 @@ function buildPayload(draft: WizardDraft): CreateTeamPayload {
 }
 
 function buildSocialAccounts(draft: WizardDraft): NonNullable<CreateTeamPayload['social_accounts']> {
-  const values: Array<[SocialPlatform, string]> = [
-    ['INSTAGRAM', draft.instagramValue],
-    ['TIKTOK', draft.tiktokValue],
-    ['YOUTUBE', draft.youtubeValue],
-  ];
-
   const accounts: NonNullable<CreateTeamPayload['social_accounts']> = [];
 
-  values.forEach(([platform, value]) => {
-    const normalized = value.trim();
-    if (!normalized) {
+  SOCIAL_TABS.forEach(({ platform }) => {
+    const socialDraft = draft.socialAccounts[platform];
+    const handle = socialDraft.handle.trim();
+    const channelUrl = socialDraft.channelUrl.trim();
+
+    if (!handle && !channelUrl) {
       return;
     }
 
-    const isUrl = normalized.startsWith('http://') || normalized.startsWith('https://');
-
     accounts.push({
-      channel_url: isUrl ? normalized : null,
-      handle: isUrl ? null : normalized,
+      channel_url: channelUrl || null,
+      handle: handle || null,
       platform,
     });
   });
@@ -1237,6 +1405,18 @@ function buildSocialAccounts(draft: WizardDraft): NonNullable<CreateTeamPayload[
 
 function getHomeCapability(hasPrimaryVenue: boolean): HomeMatchCapability {
   return hasPrimaryVenue ? 'HAS_HOME_VENUE' : 'NO_HOME_VENUE';
+}
+
+function buildInitialSocialAccounts(): Record<SocialPlatform, SocialAccountDraft> {
+  return SOCIAL_TABS.reduce<Record<SocialPlatform, SocialAccountDraft>>((accounts, { platform }) => {
+    accounts[platform] = {
+      channelUrl: '',
+      handle: '',
+      publishEnabled: false,
+    };
+
+    return accounts;
+  }, {} as Record<SocialPlatform, SocialAccountDraft>);
 }
 
 function getHomeCapabilityLabel(value: HomeMatchCapability) {
@@ -1263,40 +1443,145 @@ function hasPrimaryVenueLocation(draft: WizardDraft) {
   );
 }
 
-function getSocialValue(draft: WizardDraft, platform: SocialPlatform) {
-  if (platform === 'INSTAGRAM') {
-    return draft.instagramValue;
-  }
-
-  if (platform === 'TIKTOK') {
-    return draft.tiktokValue;
-  }
-
-  return draft.youtubeValue;
+function SocialDraftField({
+  hookId,
+  label,
+  onChangeText,
+  placeholder,
+  value,
+}: {
+  hookId: string;
+  label: string;
+  onChangeText: (value: string) => void;
+  placeholder: string;
+  value: string;
+}) {
+  return (
+    <View className="gap-2" {...hookProps(`${hookId}-container`)}>
+      <Text className="text-base font-bold leading-5 text-brand-gold" {...hookProps(`${hookId}-label`)}>
+        {label}
+      </Text>
+      <TextInput
+        autoCapitalize="none"
+        className="min-h-[50px] rounded-lg border bg-surface-card px-4 text-base leading-6 text-white"
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={defaultTheme.text.muted}
+        style={DEFAULT_BORDER_STYLE}
+        value={value}
+        {...hookProps(hookId)}
+      />
+    </View>
+  );
 }
 
-function getSocialPlatformLabel(platform: SocialPlatform) {
-  if (platform === 'INSTAGRAM') {
-    return 'Instagram';
-  }
+function SocialActionButton({
+  disabled = false,
+  hookId,
+  label,
+  onPress,
+  variant,
+}: {
+  disabled?: boolean;
+  hookId: string;
+  label: string;
+  onPress?: () => void;
+  variant: 'ghost' | 'primary' | 'secondary';
+}) {
+  const isPrimary = variant === 'primary';
+  const isSecondary = variant === 'secondary';
 
-  if (platform === 'TIKTOK') {
-    return 'TikTok';
-  }
-
-  return 'YouTube';
+  return (
+    <Pressable
+      accessibilityRole="button"
+      className="min-h-[42px] items-center justify-center rounded-lg px-3 py-2"
+      disabled={disabled || !onPress}
+      onPress={onPress}
+      style={{
+        backgroundColor: isPrimary ? defaultTheme.color.primary : isSecondary ? defaultTheme.surface.card : 'transparent',
+        borderColor: isPrimary ? defaultTheme.color.primary : defaultTheme.border.default,
+        borderWidth: isPrimary ? 0 : 1,
+        opacity: disabled || !onPress ? 0.55 : 1,
+      }}
+      {...hookProps(hookId)}
+    >
+      <Text
+        className="text-base font-bold leading-[18px]"
+        style={{ color: isPrimary ? '#17120A' : defaultTheme.text.body }}
+        {...hookProps(`${hookId}-text`)}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
 }
 
-function getSocialPlatformIcon(platform: SocialPlatform): React.ComponentProps<typeof Ionicons>['name'] {
-  if (platform === 'INSTAGRAM') {
-    return 'logo-instagram';
-  }
+function CategoryGenderToggleRow({
+  ageCategory,
+  categoryLabel,
+  config,
+  modality,
+  onToggleCategory,
+  onToggleGender,
+}: {
+  ageCategory: TeamSquadAgeCategory;
+  categoryLabel: string;
+  config: ModalitySquadConfig;
+  modality: SportModality;
+  onToggleCategory: (modality: SportModality, ageCategory: TeamSquadAgeCategory, value: boolean) => void;
+  onToggleGender: (
+    modality: SportModality,
+    ageCategory: TeamSquadAgeCategory,
+    genderCategory: TeamSquadGenderCategory,
+    value: boolean,
+  ) => void;
+}) {
+  const selectedGenders = config.categories[ageCategory] ?? [];
+  const isCategoryActive = selectedGenders.length > 0;
 
-  if (platform === 'TIKTOK') {
-    return 'musical-notes-outline';
-  }
+  return (
+    <View
+      className={`gap-3 rounded-lg border p-3 ${isCategoryActive ? 'bg-surface-muted' : 'bg-transparent'}`}
+      style={{ borderColor: defaultTheme.border.default }}
+      {...hookProps(`create-team-category-gender-row-${modality.toLowerCase()}-${ageCategory.toLowerCase()}`)}
+    >
+      <View className="flex-row items-center justify-between gap-3">
+        <Text className="min-w-0 flex-1 text-xl leading-7 text-white uppercase">
+          {categoryLabel}
+        </Text>
+        <ThemeToggle
+          activeColor={defaultTheme.color.primary}
+          inactiveColor={defaultTheme.border.default}
+          hookId={`create-team-toggle-category-${modality.toLowerCase()}-${ageCategory.toLowerCase()}`}
+          onValueChange={(value) => onToggleCategory(modality, ageCategory, value)}
+          value={isCategoryActive}
+        />
+      </View>
 
-  return 'logo-youtube';
+      {isCategoryActive ? (
+        <View className="flex-row gap-3 border-t pt-3" style={DEFAULT_BORDER_STYLE}>
+          {SQUAD_GENDER_OPTIONS.map((option) => {
+            const isGenderActive = selectedGenders.includes(option.value);
+
+            return (
+              <View className="min-w-0 flex-1 flex-row items-center justify-between gap-2" key={option.value}>
+                <Text className="min-w-0 flex-1 text-lg leading-6 text-text-subdued">
+                  {option.value === 'MALE' ? 'Masculino' : 'Feminino'}
+                </Text>
+                <ThemeToggle
+                  activeColor={defaultTheme.color.primary}
+                  inactiveColor={defaultTheme.border.default}
+                  hookId={`create-team-toggle-category-${modality.toLowerCase()}-${ageCategory.toLowerCase()}-gender-${option.value.toLowerCase()}`}
+                  onValueChange={(value) => onToggleGender(modality, ageCategory, option.value, value)}
+                  value={isGenderActive}
+                />
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 function SectionTitle({
@@ -1314,13 +1599,13 @@ function SectionTitle({
 }) {
   return (
     <View
-      className={`flex-row items-start justify-between gap-3 ${centered ? 'justify-center' : ''}`}
+      className={`flex-row items-start justify-center gap-3 ${centered ? 'justify-center' : ''}`}
       {...(hookId ? hookProps(`${hookId}-row`) : {})}
     >
-      <View className={`min-w-0 flex-1 flex-row items-start gap-2 ${centered && !rightSlot ? 'justify-center' : ''}`}>
-        <Ionicons color={defaultTheme.color.primary} name={icon} size={23} style={{ marginTop: 2 }} />
+      <View className={`min-w-0 flex-1 flex-row items-start gap-2 ${centered && !rightSlot ? 'justify-start' : ''}`}>
+        <Ionicons color={defaultTheme.color.primary} name={icon} size={26} style={{ marginTop: 2 }} />
         <Text
-          className={`min-w-0 flex-1 flex-wrap font-slab text-[24px] text-brand-gold ${centered ? 'text-center' : ''}`}
+          className={`min-w-0 flex-1 flex-wrap font-slab text-3xl text-brand-gold uppercase`}
           {...(hookId ? hookProps(hookId) : {})}
         >
           {title}
@@ -1331,26 +1616,68 @@ function SectionTitle({
   );
 }
 
-function getModalityLabel(modality: SportModality) {
-  if (modality === 'FUTSAL') {
-    return 'Futsal';
-  }
-
-  if (modality === 'FIELD') {
-    return 'Campo';
-  }
-
-  return 'Society';
+function buildDefaultModalitySquadConfig(): ModalitySquadConfig {
+  return {
+    categories: {
+      ADULT: ['MALE'],
+    },
+  };
 }
 
-function normalizeHexColor(value: string) {
-  const normalized = value.trim().toUpperCase();
-  if (!normalized) {
-    return '';
+function syncDraftModalitiesFromConfigs(draft: WizardDraft): WizardDraft {
+  const configuredModalities = getConfiguredModalities(draft.modalitySquadConfigs);
+  const nextFrameCounts = configuredModalities.reduce<WizardDraft['modalityFrameCounts']>((counts, modality) => {
+    if (draft.modalityFrameCounts[modality]) {
+      counts[modality] = draft.modalityFrameCounts[modality];
+    }
+
+    return counts;
+  }, {});
+
+  return {
+    ...draft,
+    modalityFrameCounts: nextFrameCounts,
+    modalities: configuredModalities,
+  };
+}
+
+function getConfiguredModalities(configs: Partial<Record<SportModality, ModalitySquadConfig>>): SportModality[] {
+  return MODALITY_OPTIONS.filter((modality) => isModalityConfigured(configs[modality]));
+}
+
+function isModalityConfigured(config?: ModalitySquadConfig) {
+  return getConfiguredAgeCategories(config).length > 0;
+}
+
+function getConfiguredAgeCategories(config?: ModalitySquadConfig): TeamSquadAgeCategory[] {
+  if (!config) {
+    return [];
   }
 
-  const withHash = normalized.startsWith('#') ? normalized : `#${normalized}`;
-  return /^#[0-9A-F]{6}$/.test(withHash) ? withHash : null;
+  return SQUAD_AGE_OPTIONS
+    .map((option) => option.value)
+    .filter((ageCategory) => (config.categories[ageCategory] ?? []).length > 0);
+}
+
+function buildTeamSquadConfigurationPayloads(
+  modalities: SportModality[],
+  configs: Partial<Record<SportModality, ModalitySquadConfig>>,
+): TeamSquadConfigurationPayload[] {
+  return modalities.map((modality) => {
+    const config = configs[modality] ?? buildDefaultModalitySquadConfig();
+
+    return {
+      categories: getConfiguredAgeCategories(config).map((ageCategory) => ({
+        ageCategory,
+        genderCategories: config.categories[ageCategory] ?? [],
+      })),
+      modality,
+    };
+  });
+}
+
+function uniqueValues<TValue extends string>(values: TValue[]): TValue[] {
+  return Array.from(new Set(values));
 }
 
 function sanitizeNumericInput(value: string, maxLength: number) {
@@ -1402,67 +1729,6 @@ function getFoundationValidationError(draft: WizardDraft) {
   return null;
 }
 
-function buildColorSwatchRows() {
-  const hueColumns = [0, 22, 45, 68, 95, 128, 165, 205, 230, 275, 315];
-  const rowScale = [
-    { lightness: 94, saturation: 42 },
-    { lightness: 88, saturation: 50 },
-    { lightness: 80, saturation: 62 },
-    { lightness: 72, saturation: 74 },
-    { lightness: 64, saturation: 86 },
-    { lightness: 54, saturation: 94 },
-    { lightness: 44, saturation: 92 },
-    { lightness: 36, saturation: 82 },
-    { lightness: 28, saturation: 68 },
-    { lightness: 20, saturation: 52 },
-    { lightness: 14, saturation: 34 },
-  ];
-
-  return rowScale.map(({ lightness, saturation }) =>
-    hueColumns.map((hue) => hslToHex(hue, saturation, lightness)),
-  );
-}
-
-function hslToHex(hue: number, saturation: number, lightness: number) {
-  const s = saturation / 100;
-  const l = lightness / 100;
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
-  const m = l - c / 2;
-
-  let red = 0;
-  let green = 0;
-  let blue = 0;
-
-  if (hue < 60) {
-    red = c;
-    green = x;
-  } else if (hue < 120) {
-    red = x;
-    green = c;
-  } else if (hue < 180) {
-    green = c;
-    blue = x;
-  } else if (hue < 240) {
-    green = x;
-    blue = c;
-  } else if (hue < 300) {
-    red = x;
-    blue = c;
-  } else {
-    red = c;
-    blue = x;
-  }
-
-  const toHex = (value: number) =>
-    Math.round((value + m) * 255)
-      .toString(16)
-      .padStart(2, '0')
-      .toUpperCase();
-
-  return `#${toHex(red)}${toHex(green)}${toHex(blue)}`;
-}
-
 function renderColorPreview({
   hookId,
   label,
@@ -1481,7 +1747,7 @@ function renderColorPreview({
     <Pressable
       accessibilityLabel={label}
       accessibilityRole="button"
-      className="h-12 w-12 items-center justify-center overflow-hidden rounded-[16px] border"
+      className="h-12 w-12 items-center justify-center overflow-hidden rounded-full border"
       onPress={onPress}
       {...hookProps(hookId)}
       style={{
@@ -1518,6 +1784,7 @@ const styles = StyleSheet.create({
     fontSize: typography.textStyles.headingLg.fontSize,
     fontWeight: typography.textStyles.headingLg.fontWeight,
     lineHeight: typography.textStyles.headingLg.lineHeight,
+    textTransform: 'uppercase',
   },
   colorPickerGrid: {
     gap: 0,
@@ -1629,6 +1896,7 @@ const styles = StyleSheet.create({
     fontSize: typography.textStyles.headingLg.fontSize,
     fontWeight: typography.textStyles.headingLg.fontWeight,
     lineHeight: typography.textStyles.headingLg.lineHeight,
+    textTransform: 'uppercase',
   },
   primaryButton: {
     alignItems: 'center',

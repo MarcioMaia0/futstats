@@ -7,6 +7,8 @@ last_update: 2026-07-20
 related_documents:
   - ../../Implementation/Database/Table_Spec_team_settings.md
   - ../../Implementation/Database/Table_Spec_team_social_connections.md
+  - ../../Implementation/Database/Table_Spec_team_squads.md
+  - ../../Implementation/Database/Table_Spec_team_squad_players.md
   - ../../API/Teams_API.md
   - Team_Profile.md
   - ../../Implementation/Services/Instagram_Team_Connection_Status.md
@@ -30,6 +32,7 @@ Permitir que pessoas com gestão do time configurem comportamento, identidade co
 - identidade complementar do time;
 - aparência do app com as cores do time;
 - modalidades e quantidade padrão de quadros por modalidade;
+- categorias operacionais do time;
 - quadra principal;
 - quadras do time;
 - comentários e reações;
@@ -56,6 +59,39 @@ Permitir que a gestão configure quais modalidades o time pratica e a quantidade
 - o botão `Salvar alterações` deve persistir a coleção final em `team_modalities`;
 - `default_match_frame_count` deve ser gravado em `team_modalities.default_match_frame_count`;
 - remover uma modalidade deve remover ou inativar sua configuração operacional, conforme contrato final do serviço.
+
+## Seção: Categorias operacionais
+
+### Objetivo
+
+Permitir que times maiores organizem elencos por modalidade, idade e gênero.
+
+### Exemplos
+
+- Futsal Sub-15 Masculino
+- Futsal Sub-17 Masculino
+- Society Adulto Feminino
+- Campo Sub-12 Misto
+
+### Regras
+
+- categorias são registros de `team_squads`;
+- categoria não é outro time;
+- times pequenos podem operar sem exibir essa seção como obrigatória;
+- uma categoria deve ter modalidade;
+- categoria etária e gênero devem ser configuráveis;
+- a UI deve esconder filtros de categoria quando existir apenas uma categoria relevante;
+- vincular jogadores a categorias pertence à tela de integrantes/elenco, não necessariamente à criação da categoria.
+
+### Status atual
+
+Estado em 2026-07-20:
+
+- a tela carrega categorias ativas de `team_squads`;
+- a gestão pode criar, editar e inativar categorias;
+- categorias são agrupadas visualmente por modalidade configurada no time;
+- a tela respeita as cores do tema do time;
+- salvar modalidades sincroniza categorias gerais padrão para modalidades ativas.
 
 ## Seção: Aparência do app com as cores do time
 

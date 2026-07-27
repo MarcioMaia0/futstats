@@ -1,9 +1,9 @@
 ---
 title: Table Spec persons
 status: Draft
-version: 2.0.0
+version: 2.1.0
 owner: Product Architecture
-last_update: 2026-07-10
+last_update: 2026-07-21
 related_documents:
   - Table_Spec_accounts.md
   - Table_Spec_users.md
@@ -154,6 +154,30 @@ Os casos de uso que podem criar ou atualizar `persons` são, por exemplo:
   - apoio a deduplicação assistida;
   - apoio a cadastro rápido de pessoas já existentes.
 
+### `gender`
+
+- tipo físico: `person_gender`
+- nulidade: `nullable`
+- default: sem default
+- finalidade:
+  - registrar o gênero canônico da pessoa quando informado;
+  - apoiar validações de vínculo esportivo por categoria de gênero;
+  - evitar duplicar esse atributo em `players`, `team_players` ou vínculos de time.
+
+Valores previstos em `person_gender`:
+
+- `MALE`
+- `FEMALE`
+- `NON_BINARY`
+- `NOT_INFORMED`
+
+Regra central:
+
+- `gender` é atributo da pessoa, não do atleta;
+- `players` não deve duplicar gênero;
+- `team_squads.gender_category` continua representando o gênero da categoria operacional;
+- para vínculo de atleta em `team_squad_players`, apenas categorias `MALE` e `FEMALE` são aceitas, e `persons.gender` precisa coincidir.
+
 ### `created_at`
 
 - tipo físico: `timestamptz`
@@ -290,6 +314,11 @@ Justificativa:
   - colunas: `full_name`
   - finalidade:
     - busca por nome completo.
+
+- `idx_persons_gender`
+  - colunas: `gender`
+  - finalidade:
+    - apoiar validações e leituras operacionais por gênero.
 
 Se o banco evoluir para busca textual mais rica, esse bloco pode ser substituído ou complementado por:
 

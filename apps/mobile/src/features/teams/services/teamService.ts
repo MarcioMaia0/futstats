@@ -1,10 +1,30 @@
 import { supabase } from '../../../lib/supabase';
 import { getMe } from '../../identity/services/identityService';
+import type { PersonGender } from '../../../config/personGender';
 import type { TeamExperienceThemeOverrides } from '../../../theme/teamExperienceTheme';
+import {
+  getAgeCategoryLabel,
+  getGenderCategoryLabel,
+  getModalityLabel,
+} from '../config/teamOptions';
 
 export type SportModality = 'FUTSAL' | 'SOCIETY' | 'FIELD';
 export type ModalityFrameCount = 1 | 2;
 export type ModalityFrameCounts = Partial<Record<SportModality, ModalityFrameCount>>;
+export type TeamSquadAgeCategory =
+  | 'SUB_07'
+  | 'SUB_09'
+  | 'SUB_10'
+  | 'SUB_11'
+  | 'SUB_12'
+  | 'SUB_13'
+  | 'SUB_15'
+  | 'SUB_17'
+  | 'SUB_20'
+  | 'ADULT'
+  | 'OPEN';
+export type TeamSquadGenderCategory = 'MALE' | 'FEMALE' | 'MIXED' | 'NOT_APPLICABLE';
+export type TeamSquadStatus = 'ACTIVE' | 'INACTIVE' | 'ARCHIVED';
 
 export type HomeMatchCapability = 'HAS_HOME_VENUE' | 'NO_HOME_VENUE' | 'NOT_DEFINED_YET';
 
@@ -59,6 +79,25 @@ export type TeamVenue = {
   region_city: string | null;
   region_state: string | null;
   region_zone: string | null;
+};
+
+export type TeamSquad = {
+  age_category: TeamSquadAgeCategory;
+  display_order: number;
+  gender_category: TeamSquadGenderCategory;
+  id: string;
+  modality: SportModality;
+  name: string;
+  status: TeamSquadStatus;
+  team_id: string;
+};
+
+export type TeamViewPreference = {
+  selected_gender: TeamSquadGenderCategory | null;
+  selected_modality: SportModality | null;
+  selected_squad_id: string | null;
+  team_id: string;
+  user_id: string;
 };
 
 export type TeamJoinSearchItem = {
@@ -116,6 +155,7 @@ export type CreateTeamPayload = {
   home_match_capability?: HomeMatchCapability;
   modality_frame_counts?: ModalityFrameCounts;
   modalities?: SportModality[];
+  squad_configurations?: TeamSquadConfigurationPayload[];
   primary_venue?: {
     name?: string | null;
     region_state?: string | null;
@@ -147,6 +187,21 @@ export type SaveTeamSettingsPayload = {
   secondColor?: string | null;
   thirdColor?: string | null;
   themeOverrides?: TeamExperienceThemeOverrides | null;
+};
+
+export type SaveTeamSquadPayload = {
+  ageCategory: TeamSquadAgeCategory;
+  genderCategory: TeamSquadGenderCategory;
+  modality: SportModality;
+  name: string;
+};
+
+export type TeamSquadConfigurationPayload = {
+  categories: Array<{
+    ageCategory: TeamSquadAgeCategory;
+    genderCategories: TeamSquadGenderCategory[];
+  }>;
+  modality: SportModality;
 };
 
 export type SaveTeamVenuePayload = {
@@ -187,15 +242,42 @@ type TeamSearchRow = {
   slug: string;
 };
 
+type TeamSquadRow = {
+  age_category: TeamSquadAgeCategory;
+  display_order: number | null;
+  gender_category: TeamSquadGenderCategory;
+  id: string;
+  modality: SportModality;
+  name: string;
+  status: TeamSquadStatus;
+  team_id: string;
+};
+
+type TeamViewPreferenceRow = {
+  selected_gender: TeamSquadGenderCategory | null;
+  selected_modality: SportModality | null;
+  selected_squad_id: string | null;
+  team_id: string;
+  user_id: string;
+};
+
 type MePayload = {
   person?: {
+    gender?: PersonGender | null;
     id?: string;
   } | null;
 };
 
+type UpdateCurrentPersonGenderResult = {
+  person?: {
+    gender?: PersonGender | null;
+  } | null;
+};
+
 export async function createTeam(payload: CreateTeamPayload): Promise<CreatedTeamResult> {
+  const { squad_configurations: squadConfigurations, ...rpcPayload } = payload;
   const { data, error } = await supabase.rpc('create_team', {
-    p_payload: payload,
+    p_payload: rpcPayload,
   });
 
   if (error) {
@@ -204,6 +286,9 @@ export async function createTeam(payload: CreateTeamPayload): Promise<CreatedTea
 
   const createdTeam = data as CreatedTeamResult;
   await saveTeamModalityFrameCounts(createdTeam.team.id, payload.modalities ?? [], payload.modality_frame_counts);
+  if (squadConfigurations?.length) {
+    await syncTeamSquadConfigurations(createdTeam.team.id, squadConfigurations);
+  }
 
   const savedTeam = await fetchTeamSummary(createdTeam.team.id);
 
@@ -412,6 +497,24 @@ export async function searchTeamsForJoin(query: string, limit = 10): Promise<Tea
   });
 }
 
+export async function getCurrentPersonGender(): Promise<PersonGender | null> {
+  const mePayload = (await getMe()) as MePayload;
+
+  return mePayload.person?.gender ?? null;
+}
+
+export async function updateCurrentPersonGender(gender: PersonGender): Promise<PersonGender | null> {
+  const { data, error } = await supabase.rpc('update_current_person_gender', {
+    p_gender: gender,
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  return (data as UpdateCurrentPersonGenderResult | null)?.person?.gender ?? gender;
+}
+
 export async function createTeamJoinRequest(teamId: string): Promise<TeamJoinRequestResult> {
   const { data, error } = await supabase.rpc('create_team_join_request', {
     p_source_context: 'START_PATH_SELECTION',
@@ -540,6 +643,8 @@ export async function saveTeamSettings(teamId: string, payload: SaveTeamSettings
     }
   }
 
+  await syncDefaultTeamSquads(teamId, normalizedModalities);
+
   const savedTeam = await fetchTeamSummary(teamId);
 
   if (!savedTeam) {
@@ -561,6 +666,296 @@ export async function fetchTeamVenues(teamId: string, primaryVenueId?: string | 
   }
 
   return (data ?? []).map((row) => mapVenueRow(row, primaryVenueId ?? null));
+}
+
+export async function fetchTeamSquads(teamId: string): Promise<TeamSquad[]> {
+  const { data, error } = await supabase
+    .from('team_squads')
+    .select('id, team_id, name, modality, age_category, gender_category, status, display_order')
+    .eq('team_id', teamId)
+    .eq('status', 'ACTIVE')
+    .order('display_order', { ascending: true })
+    .order('name', { ascending: true });
+
+  if (error) {
+    if (isMissingRelationError(error)) {
+      return [];
+    }
+
+    throw error;
+  }
+
+  return ((data ?? []) as TeamSquadRow[])
+    .filter((row) => isSportModality(row.modality))
+    .map((row) => ({
+      age_category: row.age_category,
+      display_order: row.display_order ?? 0,
+      gender_category: row.gender_category,
+      id: row.id,
+      modality: row.modality,
+      name: row.name,
+      status: row.status,
+      team_id: row.team_id,
+    }));
+}
+
+export async function fetchTeamViewPreference(teamId: string): Promise<TeamViewPreference | null> {
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+
+  if (authError) {
+    throw authError;
+  }
+
+  const userId = authData.user?.id;
+
+  if (!userId) {
+    return null;
+  }
+
+  const { data, error } = await supabase
+    .from('team_view_preferences')
+    .select('user_id, team_id, selected_modality, selected_squad_id, selected_gender')
+    .eq('user_id', userId)
+    .eq('team_id', teamId)
+    .maybeSingle();
+
+  if (error) {
+    if (isMissingRelationError(error)) {
+      return null;
+    }
+
+    throw error;
+  }
+
+  return data ? mapTeamViewPreferenceRow(data as TeamViewPreferenceRow) : null;
+}
+
+export async function saveTeamViewPreference(
+  teamId: string,
+  preference: {
+    selectedGender?: TeamSquadGenderCategory | null;
+    selectedModality?: SportModality | null;
+    selectedSquadId?: string | null;
+  },
+): Promise<TeamViewPreference | null> {
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+
+  if (authError) {
+    throw authError;
+  }
+
+  const userId = authData.user?.id;
+
+  if (!userId) {
+    return null;
+  }
+
+  const { data, error } = await supabase
+    .from('team_view_preferences')
+    .upsert(
+      {
+        selected_gender: preference.selectedGender ?? null,
+        selected_modality: preference.selectedModality ?? null,
+        selected_squad_id: preference.selectedSquadId ?? null,
+        team_id: teamId,
+        user_id: userId,
+      },
+      { onConflict: 'user_id,team_id' },
+    )
+    .select('user_id, team_id, selected_modality, selected_squad_id, selected_gender')
+    .single();
+
+  if (error) {
+    if (isMissingRelationError(error)) {
+      return null;
+    }
+
+    throw error;
+  }
+
+  return mapTeamViewPreferenceRow(data as TeamViewPreferenceRow);
+}
+
+export async function createTeamSquad(teamId: string, payload: SaveTeamSquadPayload): Promise<TeamSquad> {
+  const normalizedName = payload.name.trim();
+
+  if (!normalizedName) {
+    throw new Error('Informe o nome da categoria.');
+  }
+
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+
+  if (authError) {
+    throw authError;
+  }
+
+  const { data, error } = await supabase
+    .from('team_squads')
+    .insert({
+      age_category: payload.ageCategory,
+      created_by_user_id: authData.user?.id ?? null,
+      gender_category: payload.genderCategory,
+      modality: payload.modality,
+      name: normalizedName,
+      status: 'ACTIVE',
+      team_id: teamId,
+    })
+    .select('id, team_id, name, modality, age_category, gender_category, status, display_order')
+    .single();
+
+  if (error) {
+    throw error;
+  }
+
+  return mapTeamSquadRow(data as TeamSquadRow);
+}
+
+export async function updateTeamSquad(squadId: string, payload: SaveTeamSquadPayload): Promise<TeamSquad> {
+  const normalizedName = payload.name.trim();
+
+  if (!normalizedName) {
+    throw new Error('Informe o nome da categoria.');
+  }
+
+  const { data, error } = await supabase
+    .from('team_squads')
+    .update({
+      age_category: payload.ageCategory,
+      gender_category: payload.genderCategory,
+      modality: payload.modality,
+      name: normalizedName,
+    })
+    .eq('id', squadId)
+    .select('id, team_id, name, modality, age_category, gender_category, status, display_order')
+    .single();
+
+  if (error) {
+    throw error;
+  }
+
+  return mapTeamSquadRow(data as TeamSquadRow);
+}
+
+export async function archiveTeamSquad(squadId: string): Promise<void> {
+  const { error } = await supabase
+    .from('team_squads')
+    .update({ status: 'INACTIVE' })
+    .eq('id', squadId);
+
+  if (error) {
+    throw error;
+  }
+}
+
+export async function syncTeamSquadConfigurations(
+  teamId: string,
+  configurations: TeamSquadConfigurationPayload[],
+): Promise<TeamSquad[]> {
+  const normalizedConfigurations = configurations.filter((config) => isSportModality(config.modality));
+  const desiredContexts = normalizedConfigurations.flatMap((config) => {
+    return config.categories.flatMap((category) =>
+      uniqueValues(category.genderCategories).map((genderCategory) => ({
+        ageCategory: category.ageCategory,
+        genderCategory,
+        key: buildTeamSquadContextKey(config.modality, category.ageCategory, genderCategory),
+        modality: config.modality,
+      })),
+    );
+  });
+  const desiredKeys = new Set(desiredContexts.map((context) => context.key));
+  const desiredModalities = new Set(normalizedConfigurations.map((config) => config.modality));
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+
+  if (authError) {
+    throw authError;
+  }
+
+  const { data: existingRows, error: existingError } = await supabase
+    .from('team_squads')
+    .select('id, team_id, name, modality, age_category, gender_category, status, display_order')
+    .eq('team_id', teamId);
+
+  if (existingError) {
+    if (isMissingRelationError(existingError)) {
+      return [];
+    }
+
+    throw existingError;
+  }
+
+  const existingSquads = ((existingRows ?? []) as TeamSquadRow[]).filter((row) => isSportModality(row.modality));
+  const existingByContext = existingSquads.reduce<Map<string, TeamSquadRow>>((contexts, squad) => {
+    const key = buildTeamSquadContextKey(squad.modality, squad.age_category, squad.gender_category);
+    const current = contexts.get(key);
+
+    if (!current || current.status !== 'ACTIVE') {
+      contexts.set(key, squad);
+    }
+
+    return contexts;
+  }, new Map());
+  const activeSquadsToInactivate = existingSquads.filter((squad) => {
+    if (squad.status !== 'ACTIVE') {
+      return false;
+    }
+
+    return !desiredModalities.has(squad.modality)
+      || !desiredKeys.has(buildTeamSquadContextKey(squad.modality, squad.age_category, squad.gender_category));
+  });
+
+  await Promise.all(
+    activeSquadsToInactivate.map(async (squad) => {
+      const { error } = await supabase.from('team_squads').update({ status: 'INACTIVE' }).eq('id', squad.id);
+
+      if (error) {
+        throw error;
+      }
+    }),
+  );
+
+  await Promise.all(
+    desiredContexts.map(async (context) => {
+      const existingSquad = existingByContext.get(context.key);
+      const nextName = getDefaultTeamSquadName(context.modality, context.ageCategory, context.genderCategory);
+
+      if (existingSquad) {
+        const { error } = await supabase
+          .from('team_squads')
+          .update({
+            age_category: context.ageCategory,
+            gender_category: context.genderCategory,
+            modality: context.modality,
+            name: existingSquad.name?.trim() ? existingSquad.name : nextName,
+            status: 'ACTIVE',
+          })
+          .eq('id', existingSquad.id);
+
+        if (error) {
+          throw error;
+        }
+
+        return;
+      }
+
+      const { error } = await supabase
+        .from('team_squads')
+        .insert({
+          age_category: context.ageCategory,
+          created_by_user_id: authData.user?.id ?? null,
+          gender_category: context.genderCategory,
+          modality: context.modality,
+          name: nextName,
+          status: 'ACTIVE',
+          team_id: teamId,
+        });
+
+      if (error) {
+        throw error;
+      }
+    }),
+  );
+
+  return fetchTeamSquads(teamId);
 }
 
 export async function createTeamVenue(teamId: string, payload: SaveTeamVenuePayload, primaryVenueId?: string | null): Promise<TeamVenue> {
@@ -847,6 +1242,112 @@ function buildModalityFrameCounts(
   }, {});
 }
 
+async function syncDefaultTeamSquads(teamId: string, modalities: SportModality[]) {
+  const normalizedModalities = normalizeModalities(modalities);
+
+  const archiveQuery = supabase
+    .from('team_squads')
+    .update({ status: 'INACTIVE' })
+    .eq('team_id', teamId);
+
+  const { error: archiveError } = normalizedModalities.length
+    ? await archiveQuery.not('modality', 'in', `(${normalizedModalities.join(',')})`)
+    : await archiveQuery;
+
+  if (archiveError && !isMissingRelationError(archiveError)) {
+    throw archiveError;
+  }
+
+  if (!normalizedModalities.length) {
+    return;
+  }
+
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+
+  if (authError) {
+    throw authError;
+  }
+
+  const { data: existingRows, error: existingError } = await supabase
+    .from('team_squads')
+    .select('id, modality')
+    .eq('team_id', teamId)
+    .eq('age_category', 'OPEN')
+    .eq('gender_category', 'NOT_APPLICABLE')
+    .in('modality', normalizedModalities);
+
+  if (existingError && !isMissingRelationError(existingError)) {
+    throw existingError;
+  }
+
+  const existingByModality = new Map(
+    ((existingRows ?? []) as Array<{ id: string; modality: SportModality }>).map((row) => [row.modality, row.id]),
+  );
+
+  await Promise.all(
+    normalizedModalities.map(async (modality, index) => {
+      const existingSquadId = existingByModality.get(modality);
+
+      if (existingSquadId) {
+        const { error } = await supabase
+          .from('team_squads')
+          .update({
+            display_order: index + 1,
+            name: getDefaultTeamSquadName(modality),
+            status: 'ACTIVE',
+          })
+          .eq('id', existingSquadId);
+
+        if (error) {
+          throw error;
+        }
+
+        return;
+      }
+
+      const { error } = await supabase
+        .from('team_squads')
+        .insert({
+          age_category: 'OPEN',
+          created_by_user_id: authData.user?.id ?? null,
+          display_order: index + 1,
+          gender_category: 'NOT_APPLICABLE',
+          modality,
+          name: getDefaultTeamSquadName(modality),
+          status: 'ACTIVE',
+          team_id: teamId,
+        });
+
+      if (error) {
+        throw error;
+      }
+    }),
+  );
+}
+
+function mapTeamSquadRow(row: TeamSquadRow): TeamSquad {
+  return {
+    age_category: row.age_category,
+    display_order: row.display_order ?? 0,
+    gender_category: row.gender_category,
+    id: row.id,
+    modality: row.modality,
+    name: row.name,
+    status: row.status,
+    team_id: row.team_id,
+  };
+}
+
+function mapTeamViewPreferenceRow(row: TeamViewPreferenceRow): TeamViewPreference {
+  return {
+    selected_gender: row.selected_gender,
+    selected_modality: isSportModality(row.selected_modality) ? row.selected_modality : null,
+    selected_squad_id: row.selected_squad_id,
+    team_id: row.team_id,
+    user_id: row.user_id,
+  };
+}
+
 async function saveTeamModalityFrameCounts(
   teamId: string,
   modalities: SportModality[],
@@ -879,6 +1380,12 @@ function normalizeModalityFrameCount(value?: number | null): ModalityFrameCount 
 
 function isSportModality(value?: string | null): value is SportModality {
   return value === 'FUTSAL' || value === 'SOCIETY' || value === 'FIELD';
+}
+
+function isMissingRelationError(error: { code?: string; message?: string }) {
+  return error.code === '42P01'
+    || error.code === 'PGRST205'
+    || error.message?.toLowerCase().includes("could not find the table");
 }
 
 function mapVenueRow(
@@ -921,6 +1428,31 @@ function normalizeOptionalText(value?: string | null) {
 
 function normalizeModalities(modalities: SportModality[]) {
   return Array.from(new Set(modalities));
+}
+
+function uniqueValues<TValue extends string>(values: TValue[]) {
+  return Array.from(new Set(values));
+}
+
+function buildTeamSquadContextKey(
+  modality: SportModality,
+  ageCategory: TeamSquadAgeCategory,
+  genderCategory: TeamSquadGenderCategory,
+) {
+  return `${modality}:${ageCategory}:${genderCategory}`;
+}
+
+function getDefaultTeamSquadName(
+  modality: SportModality,
+  ageCategory: TeamSquadAgeCategory = 'OPEN',
+  genderCategory: TeamSquadGenderCategory = 'NOT_APPLICABLE',
+) {
+  const modalityLabel = getModalityLabel(modality);
+  const ageLabel = getAgeCategoryLabel(ageCategory);
+  const genderLabel = genderCategory === 'NOT_APPLICABLE' ? '' : getGenderCategoryLabel(genderCategory);
+  const suffix = [ageLabel, genderLabel].filter(Boolean).join(' ');
+
+  return suffix ? `${modalityLabel} ${suffix}` : `${modalityLabel} Geral`;
 }
 
 function buildTeamLocationLabel(team: Pick<TeamSearchRow, 'region_city' | 'region_state' | 'region_zone'>) {

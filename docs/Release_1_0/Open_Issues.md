@@ -38,6 +38,8 @@ Registrar decisões e lacunas ainda abertas no estado atual do projeto.
 
 ## Desenvolvimento ativo
 
+- Aplicar migration de categorias operacionais (`team_squads` e `team_squad_players`) no Supabase remoto depois de revisão.
+- Adaptar serviços e telas para usar categorias operacionais de forma progressiva.
 - Construir a tela de visualização/configuração de integrantes do time.
 - Aplicar permissões por papel na configuração de integrantes:
   - jogador e comissão editam apenas a própria configuração;

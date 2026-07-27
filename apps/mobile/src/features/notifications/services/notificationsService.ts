@@ -1,4 +1,5 @@
 import { supabase } from '../../../lib/supabase';
+import type { PersonGender } from '../../../config/personGender';
 import type { ApprovedMembershipMode, TeamSummary } from '../../teams/services/teamService';
 import type { NotificationCardItem } from '../components/NotificationCard';
 
@@ -30,6 +31,7 @@ type JoinRequestQueueRow = {
     avatar_url: string | null;
     display_name: string | null;
     full_name: string | null;
+    gender: PersonGender | null;
     has_player: boolean;
     nickname: string | null;
     person_id: string;
@@ -43,6 +45,15 @@ type JoinRequestQueueRow = {
 
 type NotificationFeedResult = {
   items: NotificationCardItem[];
+};
+
+export type ApproveJoinRequestPayload = {
+  staffSquadIdsByRole?: Partial<Record<'COMMITTEE' | 'DIRECTOR' | 'PRESIDENT', string[]>>;
+  sportContexts?: Array<{
+    default_frame_type: 'UNASSIGNED' | 'FIRST_FRAME' | 'SECOND_FRAME';
+    modality: string;
+    squad_id: string;
+  }>;
 };
 
 const APPROVAL_MODE_OPTIONS: Array<{
@@ -149,9 +160,17 @@ export async function archiveNotification(notificationId: string) {
   }
 }
 
-export async function approveJoinRequest(requestId: string, approvedMembershipMode: ApprovedMembershipMode) {
+export async function approveJoinRequest(
+  requestId: string,
+  approvedMembershipMode: ApprovedMembershipMode,
+  payload: ApproveJoinRequestPayload = {},
+) {
   const { error } = await supabase.rpc('approve_team_join_request', {
     p_approved_membership_mode: approvedMembershipMode,
+    p_payload: {
+      staff_squad_ids_by_role: payload.staffSquadIdsByRole ?? {},
+      sport_contexts: payload.sportContexts ?? [],
+    },
     p_request_id: requestId,
   });
 
@@ -189,6 +208,7 @@ function mapNotificationRowToCardItem(
 
     return {
       applicantAvatarUrl: joinRequestRow?.requester.avatar_url ?? null,
+      applicantGender: joinRequestRow?.requester.gender ?? null,
       applicantName,
       applicantRoleLabel: '',
       applicantSubtitle: buildApplicantSubtitle(joinRequestRow),

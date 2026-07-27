@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 
+import { ColorPickerModal, normalizeHexColor } from '../../../components/inputs/ColorPickerModal';
 import { ThemeToggle } from '../../../components/inputs/ThemeToggle';
 import { ThemedTextureBackground } from '../../../components/layout/ThemedTextureBackground';
 import { ImagePreviewCard } from '../../../components/media/ImagePreviewCard';
@@ -27,6 +28,16 @@ import {
   type UserThemePreferenceKey,
 } from '../../../theme/teamExperienceTheme';
 import { createTemporaryImageUpload } from '../../media/services/temporaryUploadService';
+import {
+  ATHLETE_SQUAD_GENDER_CATEGORY_OPTIONS,
+  getAgeCategoryLabel,
+  getModalityLabel,
+  getSocialPlatformLabel,
+  SPORT_MODALITIES,
+  TEAM_SOCIAL_PLATFORM_OPTIONS,
+  TEAM_SQUAD_AGE_CATEGORY_OPTIONS,
+  TEAM_SQUAD_GENDER_CATEGORY_OPTIONS,
+} from '../config/teamOptions';
 import {
   disconnectTeamSocialConnection,
   fetchTeamSocialConnections,
@@ -42,16 +53,22 @@ import {
 import {
   createTeamVenue,
   deleteTeamVenue,
+  fetchTeamSquads,
   fetchTeamVenues,
   saveTeamSettings,
   saveTeamThemeOverrides,
   setTeamPrimaryVenue,
+  syncTeamSquadConfigurations,
   updateTeamVenue,
   type ModalityFrameCount,
   type ModalityFrameCounts,
   type SaveTeamVenuePayload,
   type SocialPlatform,
   type SportModality,
+  type TeamSquad,
+  type TeamSquadAgeCategory,
+  type TeamSquadConfigurationPayload,
+  type TeamSquadGenderCategory,
   type TeamSummary,
   type TeamVenue,
 } from '../services/teamService';
@@ -124,6 +141,10 @@ type TeamVenueDraft = {
   regionZone: string;
 };
 
+type ModalitySquadConfig = {
+  categories: Partial<Record<TeamSquadAgeCategory, TeamSquadGenderCategory[]>>;
+};
+
 type ThemeEditorDraft = {
   accentOnPrimary: string;
   accentPrimary: string;
@@ -139,15 +160,12 @@ type ActiveColorTarget =
   | { field: ThemeTokenKey; scope: 'theme' }
   | null;
 
-const SOCIAL_PLATFORMS: Array<{ label: string; platform: SocialPlatform; icon: React.ComponentProps<typeof Ionicons>['name'] }> = [
-  { label: 'Instagram', platform: 'INSTAGRAM', icon: 'logo-instagram' },
-  { label: 'TikTok', platform: 'TIKTOK', icon: 'musical-notes-outline' },
-  { label: 'YouTube', platform: 'YOUTUBE', icon: 'logo-youtube' },
-] as const;
-
-const MODALITY_OPTIONS: SportModality[] = ['FUTSAL', 'FIELD', 'SOCIETY'];
-const NO_COLOR_VALUE = '__NO_COLOR__';
-const COLOR_SWATCH_ROWS = buildColorSwatchRows();
+const SOCIAL_PLATFORMS: Array<{ label: string; platform: SocialPlatform; icon: React.ComponentProps<typeof Ionicons>['name'] }> = TEAM_SOCIAL_PLATFORM_OPTIONS;
+const MODALITY_OPTIONS: SportModality[] = SPORT_MODALITIES;
+const SQUAD_AGE_OPTIONS = TEAM_SQUAD_AGE_CATEGORY_OPTIONS;
+const SQUAD_GENDER_OPTIONS = TEAM_SQUAD_GENDER_CATEGORY_OPTIONS;
+const MODALITY_CATEGORY_AGE_OPTIONS = TEAM_SQUAD_AGE_CATEGORY_OPTIONS.filter((option) => option.value !== 'OPEN');
+const MODALITY_CATEGORY_GENDER_OPTIONS = ATHLETE_SQUAD_GENDER_CATEGORY_OPTIONS;
 const THEME_TOKEN_SECTIONS: Array<{
   items: Array<{ description: string; key: ThemeTokenKey; label: string }>;
   title: string;
@@ -192,17 +210,20 @@ export function TeamSettingsScreen({
   const [draft, setDraft] = useState<TeamSettingsDraft>(() => buildInitialDraft(team));
   const [crestPreviewUrl, setCrestPreviewUrl] = useState<string | null>(team.crest_url);
   const [isCrestUploading, setIsCrestUploading] = useState(false);
-  const [isCrestSourceModalOpen, setIsCrestSourceModalOpen] = useState(false);
   const [isThemeEditorOpen, setIsThemeEditorOpen] = useState(false);
   const [activeColorTarget, setActiveColorTarget] = useState<ActiveColorTarget>(null);
   const [colorDraftValue, setColorDraftValue] = useState('');
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [categoryConfigModalModality, setCategoryConfigModalModality] = useState<SportModality | null>(null);
+  const [activeSettingsModality, setActiveSettingsModality] = useState<SportModality>('FUTSAL');
   const [isSocialConnectionsLoading, setIsSocialConnectionsLoading] = useState(true);
   const [isVenueModalOpen, setIsVenueModalOpen] = useState(false);
   const [isVenuesLoading, setIsVenuesLoading] = useState(true);
   const [isVenueSaving, setIsVenueSaving] = useState(false);
   const [socialActionPlatform, setSocialActionPlatform] = useState<SocialPlatform | null>(null);
+  const [modalitySquadConfigs, setModalitySquadConfigs] = useState<Partial<Record<SportModality, ModalitySquadConfig>>>({});
+  const [teamSquads, setTeamSquads] = useState<TeamSquad[]>([]);
   const [teamVenues, setTeamVenues] = useState<TeamVenue[]>([]);
   const [venueDraft, setVenueDraft] = useState<TeamVenueDraft>(() => buildEmptyVenueDraft());
   const teamModalitiesKey = useMemo(() => normalizeTeamModalities(team.modalities).join('|'), [team.modalities]);
@@ -254,6 +275,11 @@ export function TeamSettingsScreen({
     [colorOptions, draft.textAccentColorSource, draft.textSupportColorSource, draft.uiBackgroundColorSource],
   );
 
+  const configuredModalities = useMemo(
+    () => MODALITY_OPTIONS.filter((modality) => isModalityConfigured(modalitySquadConfigs[modality])),
+    [modalitySquadConfigs],
+  );
+
   function updateDraft<K extends keyof TeamSettingsDraft>(key: K, value: TeamSettingsDraft[K]) {
     setDraft((current) => ({ ...current, [key]: value }));
   }
@@ -277,6 +303,41 @@ export function TeamSettingsScreen({
     setDraft(nextDraft);
     setCrestPreviewUrl(team.crest_url);
   }, [team.id, team.crest_url, teamModalitiesKey, teamModalityFrameCountsKey]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadTeamSquads() {
+      try {
+        const squads = await fetchTeamSquads(team.id);
+
+        if (isMounted) {
+          setTeamSquads(squads);
+        }
+      } catch (error) {
+        if (isMounted) {
+          const message = error instanceof Error ? error.message : 'Nao foi possivel carregar as categorias do time.';
+          setFeedbackMessage(message);
+        }
+      }
+    }
+
+    void loadTeamSquads();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [team.id, teamModalitiesKey]);
+
+  useEffect(() => {
+    setModalitySquadConfigs(buildModalitySquadConfigs(draft.modalities, teamSquads));
+  }, [draft.modalities, teamSquads]);
+
+  useEffect(() => {
+    if (!MODALITY_OPTIONS.includes(activeSettingsModality)) {
+      setActiveSettingsModality('FUTSAL');
+    }
+  }, [activeSettingsModality]);
 
   useEffect(() => {
     let isMounted = true;
@@ -542,33 +603,8 @@ export function TeamSettingsScreen({
     }
   }
 
-  function handleToggleModality(modality: SportModality) {
-    setDraft((current) => {
-      const isSelected = current.modalities.includes(modality);
-      const nextFrameCounts = { ...current.modalityFrameCounts };
-
-      if (isSelected) {
-        delete nextFrameCounts[modality];
-      } else {
-        nextFrameCounts[modality] = current.modalityFrameCounts[modality] ?? 1;
-      }
-
-      return {
-        ...current,
-        modalityFrameCounts: nextFrameCounts,
-        modalities: isSelected
-          ? current.modalities.filter((item) => item !== modality)
-          : [...current.modalities, modality],
-      };
-    });
-  }
-
   function handleSelectModalityFrameCount(modality: SportModality, frameCount: ModalityFrameCount) {
     setDraft((current) => {
-      if (!current.modalities.includes(modality)) {
-        return current;
-      }
-
       return {
         ...current,
         modalityFrameCounts: {
@@ -577,6 +613,71 @@ export function TeamSettingsScreen({
         },
       };
     });
+  }
+
+  function handleToggleModalCategory(modality: SportModality, ageCategory: TeamSquadAgeCategory, value: boolean) {
+    setModalitySquadConfigs((current) => {
+      const currentConfig = current[modality] ?? buildDefaultModalitySquadConfig();
+      const nextCategories = { ...currentConfig.categories };
+
+      if (value) {
+        nextCategories[ageCategory] = nextCategories[ageCategory]?.length ? nextCategories[ageCategory] : ['MALE'];
+      } else {
+        delete nextCategories[ageCategory];
+      }
+
+      return {
+        ...current,
+        [modality]: {
+          ...currentConfig,
+          categories: nextCategories,
+        },
+      };
+    });
+  }
+
+  function handleToggleModalCategoryGender(
+    modality: SportModality,
+    ageCategory: TeamSquadAgeCategory,
+    genderCategory: TeamSquadGenderCategory,
+    value: boolean,
+  ) {
+    setModalitySquadConfigs((current) => {
+      const currentConfig = current[modality] ?? buildDefaultModalitySquadConfig();
+      const currentGenders = currentConfig.categories[ageCategory] ?? [];
+      const nextGenders = value
+        ? uniqueValues([...currentGenders, genderCategory])
+        : currentGenders.filter((item) => item !== genderCategory);
+      const nextCategories = { ...currentConfig.categories };
+
+      if (nextGenders.length) {
+        nextCategories[ageCategory] = nextGenders;
+      } else {
+        delete nextCategories[ageCategory];
+      }
+
+      return {
+        ...current,
+        [modality]: {
+          ...currentConfig,
+          categories: nextCategories,
+        },
+      };
+    });
+  }
+
+  function handleOpenCategoryConfigModal(modality: SportModality) {
+    setModalitySquadConfigs((current) => {
+      if (isModalityConfigured(current[modality])) {
+        return current;
+      }
+
+      return {
+        ...current,
+        [modality]: buildDefaultModalitySquadConfig(),
+      };
+    });
+    setCategoryConfigModalModality(modality);
   }
 
   function handleOpenNewVenueModal() {
@@ -670,21 +771,7 @@ export function TeamSettingsScreen({
     }
   }
 
-  function handleEditCrest() {
-    if (Platform.OS === 'web') {
-      setIsCrestSourceModalOpen(true);
-      return;
-    }
-
-    Alert.alert('Alterar escudo', 'Escolha como deseja enviar a imagem do time.', [
-      { text: 'Cancelar', style: 'cancel' },
-      { text: 'Fazer upload', onPress: () => void handlePickCrestFromLibrary() },
-      { text: 'Usar câmera', onPress: () => void handlePickCrestFromCamera() },
-    ]);
-  }
-
   async function handlePickCrestFromLibrary() {
-    setIsCrestSourceModalOpen(false);
     setFeedbackMessage(null);
 
     const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -709,7 +796,6 @@ export function TeamSettingsScreen({
   }
 
   async function handlePickCrestFromCamera() {
-    setIsCrestSourceModalOpen(false);
     setFeedbackMessage(null);
 
     const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
@@ -786,10 +872,6 @@ export function TeamSettingsScreen({
     setIsThemeEditorOpen(true);
   }
 
-  function handleSelectColor(candidate: string) {
-    setColorDraftValue(candidate === NO_COLOR_VALUE ? '' : candidate);
-  }
-
   function handleApplyColor() {
     if (!activeColorTarget) {
       return;
@@ -856,12 +938,20 @@ export function TeamSettingsScreen({
 
     try {
       const nextThemeOverrides = buildThemeOverrides(appliedThemeDraft, appExperienceTheme);
+      const nextModalities = configuredModalities;
+      const modalityWithoutFrameCount = nextModalities.find((modality) => !draft.modalityFrameCounts[modality]);
+
+      if (modalityWithoutFrameCount) {
+        setFeedbackMessage(`Escolha a quantidade de quadros para ${getModalityLabel(modalityWithoutFrameCount)} antes de salvar.`);
+        return;
+      }
+
       const savedTeam = await saveTeamSettings(team.id, {
         commentsEnabled: draft.commentsEnabled,
         defaultPublishTeamEvents: draft.defaultPublishTeamEvents,
         firstColor: draft.firstColor,
         modalityFrameCounts: draft.modalityFrameCounts,
-        modalities: draft.modalities,
+        modalities: nextModalities,
         name: draft.name,
         publicFeedEnabled: draft.publicFeedEnabled,
         reactionsEnabled: draft.reactionsEnabled,
@@ -869,7 +959,12 @@ export function TeamSettingsScreen({
         themeOverrides: nextThemeOverrides,
         thirdColor: draft.thirdColor,
       });
+      const syncedSquads = await syncTeamSquadConfigurations(
+        savedTeam.id,
+        buildTeamSquadConfigurationPayloads(nextModalities, modalitySquadConfigs),
+      );
 
+      setTeamSquads(syncedSquads);
       setDraft(buildInitialDraft(savedTeam));
       setCrestPreviewUrl(savedTeam.crest_url);
       onTeamSaved?.(savedTeam);
@@ -905,7 +1000,7 @@ export function TeamSettingsScreen({
   }
 
   return (
-    <ThemedTextureBackground baseColor={experienceTheme.surfaceBase} mode={experienceAppearance.mode}>
+    <View className="flex-1" style={{ backgroundColor: experienceTheme.surfaceBase }}>
       <View className="flex-1 bg-transparent" {...hookProps('team-settings-container-main')}>
         <ScrollView
           className="flex-1"
@@ -916,19 +1011,22 @@ export function TeamSettingsScreen({
           <View className="w-full self-center gap-4" style={{ maxWidth: shellWidth }} {...hookProps('team-settings-container-shell')}>
           <View className="min-h-[42px] flex-row items-center justify-between" {...hookProps('team-settings-container-header')}>
             <BackCircleButton onPress={onBack} theme={experienceTheme} {...hookProps('team-settings-button-back')} />
-            <Text className="font-slab text-[1.5rem] leading-7" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-text-title')}>
+            <Text className="font-slab text-4xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-text-title')}>
               Configurações do time
             </Text>
             <View className="h-[42px] w-[42px]" />
           </View>
 
-          <View className="gap-4 rounded-3xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-identity')}>
-            <Text className="font-slab text-[24px] leading-7" style={{ color: experienceTheme.accentPrimary }}>Identidade do time</Text>
+          <View className="gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-identity')}>
+            <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-title-identity')}>Identidade do time</Text>
 
             <ImagePreviewCard
+              hookId="team-settings-crest-preview"
               imageUri={crestPreviewUrl}
               isUploading={isCrestUploading}
-              onEdit={handleEditCrest}
+              onPickFromCamera={() => void handlePickCrestFromCamera()}
+              onPickFromLibrary={() => void handlePickCrestFromLibrary()}
+              pickerTitle="Alterar escudo"
               theme={experienceTheme}
               title="Toque para trocar ou reposicionar o escudo"
             />
@@ -952,16 +1050,16 @@ export function TeamSettingsScreen({
             />
           </View>
 
-          <View className="gap-4 rounded-3xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-official-colors')}>
-            <Text className="font-slab text-[24px] leading-7" style={{ color: experienceTheme.accentPrimary }}>Cores do time</Text>
-            <Text className="text-base leading-6" style={{ color: experienceTheme.textMuted }}>
+          <View className="gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-official-colors')}>
+            <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-title-official-colors')}>Cores do time</Text>
+            <Text className="text-base leading-6" style={{ color: experienceTheme.textMuted }} {...hookProps('team-settings-text-official-colors-description')}>
               Defina as cores oficiais do time. A ordem aqui representa a identidade do clube.
             </Text>
 
             <View className="flex-row gap-3" {...hookProps('team-settings-container-official-swatches')}>
-              <ColorPreview theme={experienceTheme} value={draft.firstColor} onPress={() => handleOpenOfficialColorPicker('firstColor')} />
-              <ColorPreview theme={experienceTheme} value={draft.secondColor} onPress={() => handleOpenOfficialColorPicker('secondColor')} />
-              <ColorPreview theme={experienceTheme} value={draft.thirdColor} onPress={() => handleOpenOfficialColorPicker('thirdColor')} />
+              <ColorPreview hookId="team-settings-swatch-first-color" theme={experienceTheme} value={draft.firstColor} onPress={() => handleOpenOfficialColorPicker('firstColor')} />
+              <ColorPreview hookId="team-settings-swatch-second-color" theme={experienceTheme} value={draft.secondColor} onPress={() => handleOpenOfficialColorPicker('secondColor')} />
+              <ColorPreview hookId="team-settings-swatch-third-color" theme={experienceTheme} value={draft.thirdColor} onPress={() => handleOpenOfficialColorPicker('thirdColor')} />
             </View>
 
             <SettingsField
@@ -990,62 +1088,74 @@ export function TeamSettingsScreen({
             />
           </View>
 
-          <View className="gap-4 rounded-3xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-layout-colors')}>
-            <Text className="font-slab text-[24px] leading-7" style={{ color: experienceTheme.accentPrimary }}>Cores de tema</Text>
-            <Text className="text-base leading-6" style={{ color: experienceTheme.textMuted }}>
+          <View className="gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-layout-colors')}>
+            <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-title-layout-colors')}>Cores de tema</Text>
+            <Text className="text-base leading-6" style={{ color: experienceTheme.textMuted }} {...hookProps('team-settings-text-layout-colors-description')}>
               Personalize o tema do time e configure fundo, cards, bordas e textos com preview vivo.
             </Text>
 
             <Pressable
               accessibilityRole="button"
-              className="min-h-[54px] items-center justify-center rounded-[18px] px-[18px]"
+              className="min-h-[54px] items-center justify-center rounded-lg px-[18px]"
               onPress={handleOpenThemeEditor}
               style={{ backgroundColor: experienceTheme.accentPrimary }}
               {...hookProps('team-settings-button-open-theme-editor')}
             >
-              <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
+              <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }} {...hookProps('team-settings-text-open-theme-editor')}>
                 Configurar tema do time
               </Text>
             </Pressable>
           </View>
 
           <>
-          <View className="gap-4 rounded-3xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-modalities')}>
-            <Text className="font-slab text-[24px] leading-7" style={{ color: experienceTheme.accentPrimary }}>Modalidades</Text>
-            <View className="flex-row flex-wrap items-start gap-[10px]" {...hookProps('team-settings-container-modality-options')}>
+          <View className="gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-modalities')}>
+            <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-title-modalities')}>Modalidades</Text>
+            <View className="flex-row gap-[10px]" {...hookProps('team-settings-container-modality-options')}>
               {MODALITY_OPTIONS.map((modality) => {
-                const isSelected = draft.modalities.includes(modality);
-                const selectedFrameCount = draft.modalityFrameCounts[modality] ?? 1;
+                const isActive = activeSettingsModality === modality;
+                const isConfigured = isModalityConfigured(modalitySquadConfigs[modality]);
+                const selectedFrameCount = draft.modalityFrameCounts[modality] ?? null;
+                const squadConfig = modalitySquadConfigs[modality] ?? buildDefaultModalitySquadConfig();
                 return (
-                  <View className="flex-1 gap-3" key={modality} {...hookProps(`team-settings-container-modality-${modality.toLowerCase()}`)}>
-                    <Pressable
-                      accessibilityRole="button"
-                      className="rounded-full border px-[14px] py-[10px] flex-1"
-                      style={{
-                        backgroundColor: isSelected ? experienceTheme.accentPrimary : experienceTheme.surfaceBase,
-                        borderColor: isSelected ? experienceTheme.accentPrimary : experienceTheme.borderDefault,
-                      }}
-                      onPress={() => handleToggleModality(modality)}
-                      {...hookProps(`team-settings-chip-modality-${modality.toLowerCase()}`)}
+                  <Pressable
+                    accessibilityRole="button"
+                    className="min-h-[50px] flex-1 flex-row items-center justify-center gap-2 rounded-lg border px-[10px]"
+                    key={modality}
+                    onPress={() => setActiveSettingsModality(modality)}
+                    style={{
+                      backgroundColor: isActive ? experienceTheme.accentPrimary : experienceTheme.surfaceBase,
+                      borderColor: isActive ? experienceTheme.accentPrimary : experienceTheme.borderDefault,
+                    }}
+                    {...hookProps(`team-settings-chip-modality-${modality.toLowerCase()}`)}
+                  >
+                    <View
+                      className="flex-1 flex-row items-center justify-center gap-2"
                     >
                       <Text
                         className="text-base font-bold text-center"
-                        style={{ color: isSelected ? experienceTheme.accentOnPrimary : experienceTheme.textPrimary }}
+                        style={{ color: isActive ? experienceTheme.accentOnPrimary : experienceTheme.textPrimary }}
                         {...hookProps(`team-settings-text-modality-${modality.toLowerCase()}`)}
                       >
                         {getModalityLabel(modality)}
                       </Text>
-                    </Pressable>
+                      {isConfigured ? (
+                        <Ionicons
+                          color={isActive ? experienceTheme.accentOnPrimary : experienceTheme.accentPrimary}
+                          name="checkmark-circle"
+                          size={16}
+                        />
+                      ) : null}
+                    </View>
 
-                    {isSelected ? (
+                    {false ? (
                       <View className="gap-2" {...hookProps(`team-settings-container-modality-${modality.toLowerCase()}-frame-count`)}>
                         <View className="flex-row" {...hookProps(`team-settings-container-modality-${modality.toLowerCase()}-frame-count-options`)}>
                           {([1, 2] as const).map((frameCount) => {
                             const isFrameCountSelected = selectedFrameCount === frameCount;
                             const frameCountShapeClass =
                               frameCount === 1
-                                ? 'rounded-tl-[50px] rounded-bl-[50px]'
-                                : 'rounded-tr-[50px] rounded-br-[50px]';
+                                ? 'rounded-tl-lg rounded-bl-lg'
+                                : 'rounded-tr-lg rounded-br-lg';
                             return (
                               <Pressable
                                 accessibilityRole="button"
@@ -1078,20 +1188,154 @@ export function TeamSettingsScreen({
                         </Text>
                       </View>
                     ) : null}
-                  </View>
+
+                    {false ? (
+                      <View
+                        className="gap-3 rounded-lg border p-3"
+                        style={{ backgroundColor: experienceTheme.surfaceBase, borderColor: experienceTheme.borderDefault }}
+                        {...hookProps(`team-settings-container-modality-${modality.toLowerCase()}-squad-config`)}
+                      >
+                        <View className="gap-2" {...hookProps(`team-settings-container-modality-${modality.toLowerCase()}-age-categories`)}>
+                          <Text
+                            className="text-[13px] font-bold leading-5"
+                            style={{ color: experienceTheme.accentPrimary }}
+                            {...hookProps(`team-settings-text-modality-${modality.toLowerCase()}-age-categories-label`)}
+                          >
+                            Categorias
+                          </Text>
+                          <View className="flex-row flex-wrap gap-2">
+                            {SQUAD_AGE_OPTIONS.map((option) => (
+                              <SquadOptionChip
+                                hookId={`team-settings-modality-${modality.toLowerCase()}-age-${option.value.toLowerCase()}`}
+                                isSelected={getConfiguredAgeCategories(squadConfig).includes(option.value)}
+                                key={option.value}
+                                label={option.label}
+                                onPress={() => undefined}
+                                theme={experienceTheme}
+                              />
+                            ))}
+                          </View>
+                        </View>
+
+                        <View className="gap-2" {...hookProps(`team-settings-container-modality-${modality.toLowerCase()}-gender-categories`)}>
+                          <Text
+                            className="text-[13px] font-bold leading-5"
+                            style={{ color: experienceTheme.accentPrimary }}
+                            {...hookProps(`team-settings-text-modality-${modality.toLowerCase()}-gender-categories-label`)}
+                          >
+                            Gênero
+                          </Text>
+                          <View className="flex-row flex-wrap gap-2">
+                            {SQUAD_GENDER_OPTIONS.map((option) => (
+                              <SquadOptionChip
+                                hookId={`team-settings-modality-${modality.toLowerCase()}-gender-${option.value.toLowerCase()}`}
+                                isSelected={getConfiguredGenderCategories(squadConfig).includes(option.value)}
+                                key={option.value}
+                                label={option.label}
+                                onPress={() => undefined}
+                                theme={experienceTheme}
+                              />
+                            ))}
+                          </View>
+                        </View>
+
+                        <Text
+                          className="text-[12px] leading-4"
+                          style={{ color: experienceTheme.textMuted }}
+                          {...hookProps(`team-settings-text-modality-${modality.toLowerCase()}-squad-config-help`)}
+                        >
+                          A quantidade de quadros escolhida acima será aplicada a todas as categorias e gêneros desta modalidade.
+                        </Text>
+                      </View>
+                    ) : null}
+                  </Pressable>
                 );
               })}
             </View>
+
+            <View className="gap-4" {...hookProps(`team-settings-container-modality-${activeSettingsModality.toLowerCase()}-active-panel`)}>
+              <View className="max-w-[100px] gap-2" {...hookProps(`team-settings-container-modality-${activeSettingsModality.toLowerCase()}-frame-count`)}>
+                <View className="flex-row" {...hookProps(`team-settings-container-modality-${activeSettingsModality.toLowerCase()}-frame-count-options`)}>
+                  {([1, 2] as const).map((frameCount) => {
+                    const selectedFrameCount = draft.modalityFrameCounts[activeSettingsModality] ?? null;
+                    const isFrameCountSelected = selectedFrameCount === frameCount;
+                    const frameCountShapeClass =
+                      frameCount === 1
+                        ? 'rounded-tl-lg rounded-bl-lg'
+                        : 'rounded-tr-lg rounded-br-lg';
+
+                    return (
+                      <Pressable
+                        accessibilityRole="button"
+                        className={`${frameCountShapeClass} min-h-[28px] flex-1 border px-3`}
+                        key={frameCount}
+                        onPress={() => handleSelectModalityFrameCount(activeSettingsModality, frameCount)}
+                        style={{
+                          backgroundColor: isFrameCountSelected ? experienceTheme.accentPrimary : experienceTheme.surfaceBase,
+                          borderColor: isFrameCountSelected ? experienceTheme.accentPrimary : experienceTheme.borderDefault,
+                        }}
+                        {...hookProps(`team-settings-button-modality-${activeSettingsModality.toLowerCase()}-frame-count-${frameCount}`)}
+                      >
+                        <Text
+                          className="text-base font-bold leading-6 text-center"
+                          style={{ color: isFrameCountSelected ? experienceTheme.accentOnPrimary : experienceTheme.textPrimary }}
+                          {...hookProps(`team-settings-text-modality-${activeSettingsModality.toLowerCase()}-frame-count-${frameCount}`)}
+                        >
+                          {frameCount}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View className="gap-2" {...hookProps(`team-settings-container-modality-${activeSettingsModality.toLowerCase()}-category-summary`)}>
+                <Text className="font-slab text-2xl leading-6 uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps(`team-settings-title-modality-${activeSettingsModality.toLowerCase()}-category-summary`)}>
+                  Categorias
+                </Text>
+                <View className="min-h-[54px] flex-row items-center justify-between gap-3 rounded-lg px-3 py-2" style={{ backgroundColor: experienceTheme.surfaceBase }} {...hookProps(`team-settings-container-modality-${activeSettingsModality.toLowerCase()}-category-summary-content`)}>
+                  <View className="min-w-0 flex-1 flex-row flex-wrap gap-2" {...hookProps(`team-settings-container-modality-${activeSettingsModality.toLowerCase()}-category-summary-chips`)}>
+                    {getConfiguredAgeCategories(modalitySquadConfigs[activeSettingsModality]).length ? (
+                      getConfiguredAgeCategories(modalitySquadConfigs[activeSettingsModality]).map((ageCategory) => (
+                        <View
+                          className="min-h-[24px] items-center justify-center rounded-full px-3"
+                          key={ageCategory}
+                          style={{ backgroundColor: experienceTheme.surfaceCard }}
+                          {...hookProps(`team-settings-chip-modality-${activeSettingsModality.toLowerCase()}-category-${ageCategory.toLowerCase()}`)}
+                        >
+                          <Text className="text-lg py-2 leading-4" style={{ color: experienceTheme.textMuted }} {...hookProps(`team-settings-text-modality-${activeSettingsModality.toLowerCase()}-category-${ageCategory.toLowerCase()}`)}>
+                            {getAgeCategoryLabel(ageCategory)}
+                          </Text>
+                        </View>
+                      ))
+                    ) : (
+                      <Text className="text-[13px] leading-5" style={{ color: experienceTheme.textMuted }} {...hookProps(`team-settings-text-modality-${activeSettingsModality.toLowerCase()}-category-empty`)}>
+                        Nenhuma categoria configurada.
+                      </Text>
+                    )}
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    className="h-[42px] min-w-[42px] items-center justify-center rounded-full"
+                    onPress={() => handleOpenCategoryConfigModal(activeSettingsModality)}
+                    style={{ backgroundColor: experienceTheme.accentPrimary }}
+                    {...hookProps(`team-settings-button-modality-${activeSettingsModality.toLowerCase()}-open-category-modal`)}
+                  >
+                    <Ionicons color={experienceTheme.accentOnPrimary} name="add-outline" size={24} />
+                  </Pressable>
+                </View>
+              </View>
+            </View>
           </View>
 
-          <View className="gap-4 rounded-3xl p-4" 
+          <View className="gap-4 rounded-xl p-4" 
             style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} 
             {...hookProps('team-settings-card-venues')}
           >
             <View className="flex-row  justify-between gap-3">
-              <View className="min-w-0 flex-1">
-                <Text className="font-slab text-[24px] leading-7" style={{ color: experienceTheme.accentPrimary }}>Quadras do time</Text>
-                <Text className="mt-1 text-base leading-6" style={{ color: experienceTheme.textMuted }}>
+                <View className="min-w-0 flex-1" {...hookProps('team-settings-container-venues-heading')}>
+                <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-title-venues')}>Quadras do time</Text>
+                <Text className="mt-1 text-base leading-6" style={{ color: experienceTheme.textMuted }} {...hookProps('team-settings-text-venues-description')}>
                   Cadastre as quadras usadas pelo time e escolha uma como principal.
                 </Text>
               </View>
@@ -1103,38 +1347,39 @@ export function TeamSettingsScreen({
                 style={{ backgroundColor: experienceTheme.accentPrimary }}
                 {...hookProps('team-settings-button-add-venue')}
               >
-                <Text className="text-[1.5rem] font-bold mt-[-7px]" style={{ color: experienceTheme.accentOnPrimary }}>+</Text>
+                <Text className="text-[1.5rem] font-bold mt-[-7px]" style={{ color: experienceTheme.accentOnPrimary }} {...hookProps('team-settings-text-add-venue')}>+</Text>
               </Pressable>
             </View>
 
             {isVenuesLoading ? (
-              <Text className="text-base leading-6" style={{ color: experienceTheme.textMuted }}>Carregando quadras...</Text>
+              <Text className="text-base leading-6" style={{ color: experienceTheme.textMuted }} {...hookProps('team-settings-text-venues-loading')}>Carregando quadras...</Text>
             ) : teamVenues.length ? (
-              <View className="gap-3">
+              <View className="gap-3" {...hookProps('team-settings-container-venues-list')}>
                 {teamVenues.map((venue) => (
                   <View
                     key={venue.id}
-                    className="rounded-[20px] border p-3"
+                    className="rounded-lg border p-3"
                     style={{ backgroundColor: experienceTheme.surfaceBase, borderColor: venue.is_primary ? experienceTheme.accentPrimary : experienceTheme.borderDefault }}
                     {...hookProps(`team-settings-venue-${venue.id}`)}
                   >
                     <View className="flex-row flex-wrap items-start justify-between gap-3">
                       <View className="min-w-0 flex-1">
                         <View className="flex-row flex-wrap items-center gap-2">
-                          <Text className="text-[1rem] font-bold leading-5" style={{ color: experienceTheme.textPrimary }}>{venue.name}</Text>
+                          <Text className="text-[1rem] font-bold leading-5" style={{ color: experienceTheme.textPrimary }} {...hookProps(`team-settings-venue-${venue.id}-name`)}>{venue.name}</Text>
                           {venue.is_primary ? (
                             <View className="rounded-full px-2 py-1" style={{ backgroundColor: `${experienceTheme.accentPrimary}22` }}>
-                              <Text className="text-[0.75rem] font-bold leading-3" style={{ color: experienceTheme.accentPrimary }}>Principal</Text>
+                              <Text className="text-[0.75rem] font-bold leading-3" style={{ color: experienceTheme.accentPrimary }} {...hookProps(`team-settings-venue-${venue.id}-primary-label`)}>Principal</Text>
                             </View>
                           ) : null}
                         </View>
-                        <Text className="mt-1 text-[0.9rem] leading-5" style={{ color: experienceTheme.textMuted }}>{formatVenueAddress(venue)}</Text>
+                        <Text className="mt-1 text-[0.9rem] leading-5" style={{ color: experienceTheme.textMuted }} {...hookProps(`team-settings-venue-${venue.id}-address`)}>{formatVenueAddress(venue)}</Text>
                       </View>
 
-                      <View className=" flex-wrap justify-end gap-2">
+                      <View className=" flex-wrap justify-end gap-2" {...hookProps(`team-settings-venue-${venue.id}-actions`)}>
                         {!venue.is_primary ? (
                           <VenueActionButton
                             disabled={isVenueSaving}
+                            hookId={`team-settings-venue-${venue.id}-button-set-primary`}
                             label="Definir principal"
                             onPress={() => void handleSetPrimaryVenue(venue.id)}
                             theme={experienceTheme}
@@ -1144,6 +1389,7 @@ export function TeamSettingsScreen({
                           disabled={isVenueSaving}
                           label="Editar"
                           enabledIcon
+                          hookId={`team-settings-venue-${venue.id}-button-edit`}
                           iconType="edit"
                           onPress={() => handleOpenEditVenueModal(venue)}
                           theme={experienceTheme}
@@ -1153,6 +1399,7 @@ export function TeamSettingsScreen({
                           disabled={isVenueSaving}
                           label="Remover"
                           enabledIcon
+                          hookId={`team-settings-venue-${venue.id}-button-remove`}
                           iconType="remove"
                           onPress={() => handleDeleteVenue(venue)}
                           theme={experienceTheme}
@@ -1163,7 +1410,7 @@ export function TeamSettingsScreen({
                 ))}
               </View>
             ) : (
-              <Text className="text-base leading-6" style={{ color: experienceTheme.textMuted }}>Nenhuma quadra cadastrada ainda.</Text>
+              <Text className="text-base leading-6" style={{ color: experienceTheme.textMuted }} {...hookProps('team-settings-text-venues-empty')}>Nenhuma quadra cadastrada ainda.</Text>
             )}
 
             {/*<Pressable
@@ -1178,8 +1425,8 @@ export function TeamSettingsScreen({
             </Pressable>*/}
           </View>
 
-          <View className="gap-4 rounded-3xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-community')}>
-            <Text className="font-slab text-[24px] leading-7" style={{ color: experienceTheme.accentPrimary }}>Comentários e reações</Text>
+          <View className="gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-community')}>
+            <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-title-community')}>Comentários e reações</Text>
             <ToggleRow
               hookId="team-settings-toggle-comments"
               label="Permitir comentários"
@@ -1196,8 +1443,8 @@ export function TeamSettingsScreen({
             />
           </View>
 
-          <View className="gap-4 rounded-3xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-public-feed')}>
-            <Text className="font-slab text-[24px] leading-7" style={{ color: experienceTheme.accentPrimary }}>Feed público do time</Text>
+          <View className="gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-public-feed')}>
+            <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-title-public-feed')}>Feed público do time</Text>
             <ToggleRow
               hookId="team-settings-toggle-public-feed"
               label="Permitir feed público"
@@ -1207,20 +1454,20 @@ export function TeamSettingsScreen({
             />
           </View>
 
-          <View className="gap-4 rounded-3xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-social-connections')}>
-            <Text className="font-slab text-[24px] leading-7" style={{ color: experienceTheme.accentPrimary }}>Redes sociais conectadas</Text>
+          <View className="gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-social-connections')}>
+            <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-title-social-connections')}>Redes sociais conectadas</Text>
             {isSocialConnectionsLoading ? (
-              <Text className="text-base leading-6" style={{ color: experienceTheme.textMuted }}>
+              <Text className="text-base leading-6" style={{ color: experienceTheme.textMuted }} {...hookProps('team-settings-text-social-connections-loading')}>
                 Carregando conexoes salvas...
               </Text>
             ) : null}
             {SOCIAL_PLATFORMS.map((item) => {
               const socialDraft = draft.socialAccounts[item.platform];
               return (
-                <View className="gap-3 rounded-[20px] p-4" style={{ backgroundColor: experienceTheme.surfaceBase, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} key={item.platform} {...hookProps(`team-settings-card-social-${item.platform.toLowerCase()}`)}>
-                  <View className="flex-row items-center gap-3">
-                    <Ionicons color={experienceTheme.accentPrimary} name={item.icon} size={18} />
-                    <Text className="font-slab text-[20px] leading-6" style={{ color: experienceTheme.accentPrimary }}>{item.label}</Text>
+                <View className="gap-3 rounded-lg p-4" style={{ backgroundColor: experienceTheme.surfaceBase, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} key={item.platform} {...hookProps(`team-settings-card-social-${item.platform.toLowerCase()}`)}>
+                  <View className="flex-row items-center gap-3" {...hookProps(`team-settings-container-social-${item.platform.toLowerCase()}-header`)}>
+                    <Ionicons color={experienceTheme.accentPrimary} name={item.icon} size={22} />
+                    <Text className="font-slab text-xl leading-6 uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps(`team-settings-title-social-${item.platform.toLowerCase()}`)}>{item.label}</Text>
                   </View>
                   <SettingsField
                     hookId={`team-settings-field-social-handle-${item.platform.toLowerCase()}`}
@@ -1242,26 +1489,26 @@ export function TeamSettingsScreen({
                     onChangeText={(value) => updateSocial(item.platform, { channelUrl: value })}
                     theme={experienceTheme}
                   />
-                  <View className=" gap-3">
-                    <Text className="text-sm leading-5" style={{ color: experienceTheme.textMuted }}>
+                  <View className=" gap-3" {...hookProps(`team-settings-container-social-${item.platform.toLowerCase()}-status`)}>
+                    <Text className="text-xl leading-5" style={{ color: experienceTheme.textMuted }} {...hookProps(`team-settings-text-social-${item.platform.toLowerCase()}-status-label`)}>
                       Status da conexão
                     </Text>
-                    <View className="rounded-full px-3 py-2" style={{ borderColor: getSocialStatusColor(socialDraft.status, experienceTheme), borderWidth: 1 }}>
-                      <Text className="text-[13px] leading-[18px]" style={{ color: getSocialStatusColor(socialDraft.status, experienceTheme) }}>
+                    <View className="rounded-lg px-3 py-2" style={{ borderColor: getSocialStatusColor(socialDraft.status, experienceTheme), borderWidth: 1 }} {...hookProps(`team-settings-container-social-${item.platform.toLowerCase()}-status-badge`)}>
+                      <Text className="text-base" style={{ color: getSocialStatusColor(socialDraft.status, experienceTheme) }} {...hookProps(`team-settings-text-social-${item.platform.toLowerCase()}-status-value`)}>
                         {getSocialStatusLabel(socialDraft.status)}
                       </Text>
                     </View>
                     {socialDraft.lastValidatedAt ? (
-                      <Text className="text-[13px] leading-[18px]" style={{ color: experienceTheme.textMuted }}>
+                      <Text className="text-base" style={{ color: experienceTheme.textMuted }}>
                         Última validação: {formatValidationDate(socialDraft.lastValidatedAt)}
                       </Text>
                     ) : null}
                     {socialActionPlatform === item.platform ? (
-                      <Text className="text-[13px] leading-[18px]" style={{ color: experienceTheme.textMuted }}>
+                      <Text className="text-base" style={{ color: experienceTheme.textMuted }}>
                         Sincronizando com o banco...
                       </Text>
                     ) : null}
-                    <View className="flex-row flex-wrap gap-2">
+                    <View className="flex-row flex-wrap gap-2" {...hookProps(`team-settings-container-social-${item.platform.toLowerCase()}-actions`)}>
                       <SmallActionButton
                         hookId={`team-settings-button-social-connect-${item.platform.toLowerCase()}`}
                         label={socialDraft.status === 'CONNECTED' ? 'Reconectar conta' : 'Conectar conta'}
@@ -1298,8 +1545,8 @@ export function TeamSettingsScreen({
             })}
           </View>
 
-          <View className="gap-4 rounded-3xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-publish-default')}>
-            <Text className="font-slab text-[24px] leading-7" style={{ color: experienceTheme.accentPrimary }}>Preferência de publicação</Text>
+          <View className="gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-publish-default')}>
+            <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-title-publish-default')}>Preferência de publicação</Text>
             <ToggleRow
               hookId="team-settings-toggle-default-publish-events"
               label="Sugerir publicação dos eventos do time"
@@ -1319,12 +1566,12 @@ export function TeamSettingsScreen({
           <Pressable
             accessibilityRole="button"
             disabled={isSavingSettings}
-            className="min-h-[54px] items-center justify-center rounded-[18px] px-[18px]"
+            className="min-h-[54px] items-center justify-center rounded-xl px-[18px]"
             onPress={handleSaveSettings}
             {...hookProps('team-settings-button-save')}
             style={{ backgroundColor: experienceTheme.accentPrimary }}
           >
-            <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
+            <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }} {...hookProps('team-settings-text-save')}>
               {isSavingSettings ? 'Salvando tema...' : 'Salvar alterações'}
             </Text>
           </Pressable>
@@ -1332,7 +1579,7 @@ export function TeamSettingsScreen({
         </ScrollView>
 
         <Modal animationType="slide" visible={isThemeEditorOpen} transparent={false} onRequestClose={() => setIsThemeEditorOpen(false)}>
-          <ThemedTextureBackground baseColor={themeEditorDraft.surfaceBase}>
+          <View className="flex-1" style={{ backgroundColor: experienceTheme.surfaceBase }}>
             <View className="flex-1 bg-transparent" {...hookProps('team-settings-modal-theme-editor')}>
               <ScrollView
                 className="flex-1"
@@ -1343,57 +1590,57 @@ export function TeamSettingsScreen({
                 <View className="w-full self-center gap-4" style={{ maxWidth: shellWidth }} {...hookProps('team-settings-modal-theme-editor-shell')}>
                   <View className="min-h-[42px] flex-row items-center justify-between" {...hookProps('team-settings-modal-theme-editor-header')}>
                     <BackCircleButton onPress={() => setIsThemeEditorOpen(false)} theme={themeEditorDraft} {...hookProps('team-settings-button-close-theme-editor')} />
-                    <Text className="font-slab text-[24px] leading-7" style={{ color: themeEditorDraft.accentPrimary }} {...hookProps('team-settings-modal-theme-editor-title')}>
+                    <Text className="font-slab text-4xl uppercase" style={{ color: themeEditorDraft.accentPrimary }} {...hookProps('team-settings-modal-theme-editor-title')}>
                       Tema do time
                     </Text>
                     <View className="h-[42px] w-[42px]" />
                   </View>
 
-                  <View className="gap-4 rounded-3xl p-4" style={{ backgroundColor: themeEditorDraft.surfaceCard, borderColor: themeEditorDraft.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-subscreen-theme-editor')}>
-                    <Text className="text-base leading-6" style={{ color: themeEditorDraft.textMuted }}>
+                  <View className="gap-4 rounded-xl p-4" style={{ backgroundColor: themeEditorDraft.surfaceCard, borderColor: themeEditorDraft.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-subscreen-theme-editor')}>
+                    <Text className="text-base" style={{ color: themeEditorDraft.textMuted }}>
                       Ajuste todas as variáveis visuais e acompanhe o resultado no preview abaixo.
                     </Text>
 
-                    <View className="h-[260px] overflow-hidden rounded-[24px]" style={{ borderColor: themeEditorDraft.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-theme-preview')}>
-                      <ThemedTextureBackground baseColor={themeEditorDraft.surfaceBase}>
-                        <View className="flex-1 gap-3 p-4">
-                          <View className="gap-2 rounded-[20px] p-4" style={{ backgroundColor: themeEditorDraft.surfaceCard, borderColor: themeEditorDraft.borderDefault, borderWidth: 1 }}>
-                            <Text className="font-slab text-[24px] leading-7" style={{ color: themeEditorDraft.accentPrimary }}>
+                    <View className="h-fit overflow-hidden rounded-xl" style={{ borderColor: themeEditorDraft.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-theme-preview')}>
+                      <View className="flex-1" style={{ backgroundColor: themeEditorDraft.surfaceBase }}>
+                        <View className="flex-1 gap-2 p-3">
+                          <View className="gap-1 rounded-lg p-4" style={{ backgroundColor: themeEditorDraft.surfaceCard, borderColor: themeEditorDraft.borderDefault, borderWidth: 1 }}>
+                            <Text className="font-slab text-2xl uppercase" style={{ color: themeEditorDraft.accentPrimary }}>
                               Preview do tema
                             </Text>
-                            <Text className="text-base leading-6" style={{ color: themeEditorDraft.textPrimary }}>
+                            <Text className="text-lg" style={{ color: themeEditorDraft.textPrimary }}>
                               Texto principal aplicado em um card comum.
                             </Text>
-                            <Text className="text-sm leading-5" style={{ color: themeEditorDraft.textMuted }}>
+                            <Text className="text-base leading-6" style={{ color: themeEditorDraft.textMuted }}>
                               Texto complementar para validar legibilidade e contraste.
                             </Text>
                           </View>
 
-                          <View className="flex-row gap-3">
-                            <View className="flex-1 rounded-[20px] p-4" style={{ backgroundColor: themeEditorDraft.accentPrimary, borderColor: themeEditorDraft.borderDefault, borderWidth: 1 }}>
-                              <Text className="font-slab text-[20px] leading-6" style={{ color: themeEditorDraft.accentOnPrimary }}>
+                          <View className="flex-row gap-2">
+                            <View className="flex-1 rounded-lg p-4" style={{ backgroundColor: themeEditorDraft.accentPrimary, borderColor: themeEditorDraft.borderDefault, borderWidth: 1 }}>
+                              <Text className="font-slab text-2xl uppercase" style={{ color: themeEditorDraft.accentOnPrimary }}>
                                 Destaque principal
                               </Text>
-                              <Text className="mt-2 text-sm leading-5" style={{ color: themeEditorDraft.accentOnPrimary }}>
+                              <Text className="text-base" style={{ color: themeEditorDraft.accentOnPrimary }}>
                                 Card com cor principal e texto sobre destaque.
                               </Text>
                             </View>
 
-                            <View className="w-[120px] justify-between rounded-[20px] p-4" style={{ backgroundColor: themeEditorDraft.surfaceCard, borderColor: themeEditorDraft.borderDefault, borderWidth: 1 }}>
-                              <Text className="text-sm leading-5" style={{ color: themeEditorDraft.textMuted }}>
+                            <View className="w-[120px] justify-start rounded-lg p-4" style={{ backgroundColor: themeEditorDraft.surfaceCard, borderColor: themeEditorDraft.borderDefault, borderWidth: 1 }}>
+                              <Text className="text-base" style={{ color: themeEditorDraft.textMuted }}>
                                 Borda
                               </Text>
-                              <View className="h-10 rounded-[14px]" style={{ backgroundColor: themeEditorDraft.surfaceBase, borderColor: themeEditorDraft.borderDefault, borderWidth: 1 }} />
+                              <View className="h-10 rounded-lg" style={{ backgroundColor: themeEditorDraft.surfaceBase, borderColor: themeEditorDraft.borderDefault, borderWidth: 1 }} />
                             </View>
                           </View>
                         </View>
-                      </ThemedTextureBackground>
+                      </View>
                     </View>
 
                     <View className="gap-3" {...hookProps('team-settings-theme-token-list')}>
                       {THEME_TOKEN_SECTIONS.map((section) => (
                         <View className="gap-3" key={section.title}>
-                          <Text className="font-slab text-[20px] leading-6" style={{ color: themeEditorDraft.accentPrimary }}>
+                          <Text className="font-slab text-2xl leading-6 uppercase" style={{ color: themeEditorDraft.accentPrimary }}>
                             {section.title}
                           </Text>
                           {section.items.map((item) => (
@@ -1414,7 +1661,7 @@ export function TeamSettingsScreen({
                     <View className="flex-row flex-wrap gap-3" {...hookProps('team-settings-theme-editor-actions')}>
                       <Pressable
                         accessibilityRole="button"
-                        className="min-h-[50px] flex-1 items-center justify-center rounded-[18px] px-4"
+                        className="min-h-[50px] flex-1 items-center justify-center rounded-lg px-4"
                         disabled={isSavingSettings}
                         onPress={handleResetThemeEditor}
                         style={{ borderColor: themeEditorDraft.borderDefault, borderWidth: 1 }}
@@ -1426,7 +1673,7 @@ export function TeamSettingsScreen({
                       </Pressable>
                       <Pressable
                         accessibilityRole="button"
-                        className="min-h-[50px] flex-1 items-center justify-center rounded-[18px] px-4"
+                        className="min-h-[50px] flex-1 items-center justify-center rounded-lg px-4"
                         disabled={isSavingSettings}
                         onPress={handleApplyThemeEditor}
                         style={{ backgroundColor: themeEditorDraft.accentPrimary }}
@@ -1441,94 +1688,95 @@ export function TeamSettingsScreen({
                 </View>
               </ScrollView>
             </View>
-          </ThemedTextureBackground>
+          </View>
         </Modal>
 
-        <Modal animationType="fade" visible={activeColorTarget !== null} transparent onRequestClose={() => setActiveColorTarget(null)}>
-        <View className="flex-1 items-center justify-center bg-black/75 px-4">
-          <View className="w-full max-w-[340px] gap-4 rounded-3xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }}>
-            <Text className="font-slab text-[24px] leading-7" style={{ color: experienceTheme.accentPrimary }}>Escolha uma cor</Text>
-            <View className="aspect-square overflow-hidden rounded-[18px]" style={{ borderColor: experienceTheme.accentPrimary, borderWidth: 1 }}>
-              {COLOR_SWATCH_ROWS.map((row, rowIndex) => (
-                <View className="flex-1 flex-row" key={`row-${rowIndex}`}>
-                  {row.map((color, columnIndex) => {
-                    const isNoColor = color === NO_COLOR_VALUE;
-                    const isSelected =
-                      isNoColor ? colorDraftValue.trim() === '' : normalizeHexColor(colorDraftValue) === normalizeHexColor(color);
+        <ColorPickerModal
+          hookId="team-settings-modal-color-picker"
+          onApply={() => handleApplyColor()}
+          onChange={setColorDraftValue}
+          onClose={() => setActiveColorTarget(null)}
+          showHexInput
+          theme={experienceTheme}
+          value={colorDraftValue}
+          visible={activeColorTarget !== null}
+        />
 
-                    return (
-                      <Pressable
-                        accessibilityRole="button"
-                        className="flex-1 items-center justify-center"
-                        key={`${rowIndex}-${columnIndex}`}
-                        onPress={() => handleSelectColor(color)}
-                        style={{
-                          borderColor: isSelected ? experienceTheme.accentPrimary : 'transparent',
-                          borderWidth: isSelected ? 1 : 0,
-                          backgroundColor: isNoColor ? '#FFFFFF' : color,
-                        }}
-                      >
-                        {isNoColor ? <View className="h-[2px] w-8 -rotate-45 bg-[#D72638]" /> : null}
-                      </Pressable>
-                    );
-                  })}
+        <Modal
+          animationType="fade"
+          visible={categoryConfigModalModality !== null}
+          transparent
+          onRequestClose={() => setCategoryConfigModalModality(null)}
+        >
+          <View className="flex-1 justify-center bg-black/75 px-4 pb-4" {...hookProps('team-settings-modal-modality-category-overlay')}>
+            {categoryConfigModalModality ? (
+              <View
+                className="max-h-[86%] gap-4 rounded-xl border p-4"
+                style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault }}
+                {...hookProps(`team-settings-modal-modality-${categoryConfigModalModality.toLowerCase()}-categories`)}
+              >
+                <View className="flex-row items-start justify-between gap-3" {...hookProps(`team-settings-modal-modality-${categoryConfigModalModality.toLowerCase()}-categories-header`)}>
+                  <Text className="min-w-0 flex-1 font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps(`team-settings-modal-modality-${categoryConfigModalModality.toLowerCase()}-categories-title`)}>
+                    {getModalityLabel(categoryConfigModalModality)}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    className="h-9 w-9 items-center justify-center rounded-full"
+                    onPress={() => setCategoryConfigModalModality(null)}
+                    // style={{ borderColor: experienceTheme.borderDefault, borderWidth: 1 }}
+                    {...hookProps('team-settings-button-close-modality-category-modal')}
+                  >
+                    <Ionicons color={experienceTheme.textMuted} name="close" size={18} />
+                  </Pressable>
                 </View>
-              ))}
-            </View>
 
-            <TextInput
-              autoCapitalize="characters"
-              className="min-h-[50px] rounded-[18px] px-4 text-base leading-6"
-              onChangeText={setColorDraftValue}
-              placeholder="#F2AD24"
-              placeholderTextColor={experienceTheme.textMuted}
-              style={{ backgroundColor: experienceTheme.surfaceBase, borderColor: experienceTheme.borderDefault, borderWidth: 1, color: experienceTheme.textPrimary }}
-              value={colorDraftValue}
-              {...hookProps('team-settings-input-color-picker')}
-            />
+                <ScrollView className="max-h-[520px]" showsVerticalScrollIndicator={false} {...hookProps(`team-settings-modal-modality-${categoryConfigModalModality.toLowerCase()}-categories-scroll`)}>
+                  <View className="gap-3" {...hookProps(`team-settings-modal-modality-${categoryConfigModalModality.toLowerCase()}-categories-list`)}>
+                    {MODALITY_CATEGORY_AGE_OPTIONS.map((option) => (
+                      <CategoryGenderToggleRow
+                        ageCategory={option.value}
+                        categoryLabel={option.label}
+                        config={modalitySquadConfigs[categoryConfigModalModality] ?? buildDefaultModalitySquadConfig()}
+                        key={option.value}
+                        modality={categoryConfigModalModality}
+                        onToggleCategory={handleToggleModalCategory}
+                        onToggleGender={handleToggleModalCategoryGender}
+                        theme={experienceTheme}
+                      />
+                    ))}
+                  </View>
+                </ScrollView>
 
-            <Pressable className="min-h-[54px] items-center justify-center rounded-[18px] px-[18px]" onPress={handleApplyColor} style={{ backgroundColor: experienceTheme.accentPrimary }}>
-              <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>Aplicar cor</Text>
-            </Pressable>
-            <Pressable className="min-h-[54px] items-center justify-center rounded-[18px] px-[18px]" onPress={() => setActiveColorTarget(null)} style={{ borderColor: experienceTheme.accentPrimary, borderWidth: 1 }}>
-              <Text className="text-[1rem] font-bold leading-6" style={{ color: experienceTheme.accentPrimary }}>Cancelar</Text>
-            </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  className="min-h-[50px] items-center justify-center rounded-lg px-4"
+                  onPress={() => setCategoryConfigModalModality(null)}
+                  style={{ backgroundColor: experienceTheme.accentPrimary }}
+                  {...hookProps('team-settings-button-confirm-modality-category-modal')}
+                >
+                  <Text className="text-xl font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }} {...hookProps('team-settings-text-confirm-modality-category-modal')}>
+                    Concluir
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
           </View>
-        </View>
-      </Modal>
-
-      <Modal animationType="fade" visible={isCrestSourceModalOpen} transparent onRequestClose={() => setIsCrestSourceModalOpen(false)}>
-        <View className="flex-1 items-center justify-center bg-black/75 px-4">
-          <View className="w-full max-w-[340px] gap-4 rounded-3xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }}>
-            <Text className="font-slab text-[24px] leading-7" style={{ color: experienceTheme.accentPrimary }}>Alterar escudo</Text>
-            <Text className="text-base leading-6" style={{ color: experienceTheme.textMuted }}>Escolha como deseja enviar a imagem do time.</Text>
-            <Pressable className="min-h-[54px] items-center justify-center rounded-[18px] px-[18px]" onPress={() => void handlePickCrestFromLibrary()} style={{ backgroundColor: experienceTheme.accentPrimary }}>
-              <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>Fazer upload</Text>
-            </Pressable>
-            <Pressable className="min-h-[54px] items-center justify-center rounded-[18px] px-[18px]" onPress={() => void handlePickCrestFromCamera()} style={{ backgroundColor: experienceTheme.accentPrimary }}>
-              <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>Usar câmera</Text>
-            </Pressable>
-            <Pressable className="min-h-[54px] items-center justify-center rounded-[18px] px-[18px]" onPress={() => setIsCrestSourceModalOpen(false)} style={{ borderColor: experienceTheme.accentPrimary, borderWidth: 1 }}>
-              <Text className="text-[1rem] font-bold leading-6" style={{ color: experienceTheme.accentPrimary }}>Cancelar</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+        </Modal>
 
       <Modal animationType="fade" visible={isVenueModalOpen} transparent onRequestClose={() => setIsVenueModalOpen(false)}>
-        <View className="flex-1 items-center justify-center bg-black/75 px-4">
-          <View className="w-full max-w-[420px] gap-4 rounded-3xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }}>
-            <View className="flex-row items-start justify-between gap-3">
-              <View className="min-w-0 flex-1">
-                <Text className="font-slab text-[24px] leading-7" style={{ color: experienceTheme.accentPrimary }}>
+        <View className="flex-1 items-center justify-center bg-black/75 px-4" {...hookProps('team-settings-modal-venue-overlay')}>
+          <View className="w-full max-w-[420px] gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-modal-venue-card')}>
+            <View className="flex-row items-start justify-between gap-3" {...hookProps('team-settings-modal-venue-header')}>
+              <View className="min-w-0 flex-1" {...hookProps('team-settings-modal-venue-heading')}>
+                <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-modal-venue-title')}>
                   {venueDraft.id ? 'Editar quadra' : 'Adicionar quadra'}
                 </Text>
-                <Text className="mt-1 text-base leading-6" style={{ color: experienceTheme.textMuted }}>
+                <Text className="mt-1 text-base leading-6" style={{ color: experienceTheme.textMuted }} {...hookProps('team-settings-modal-venue-description')}>
                   Nome e localidade bastam para usar a quadra nos proximos fluxos.
                 </Text>
               </View>
-              <Pressable className="h-9 w-9 items-center justify-center rounded-full" onPress={() => setIsVenueModalOpen(false)}>
-                <Text className="text-[1.1rem] font-bold" style={{ color: experienceTheme.textMuted }}>x</Text>
+              <Pressable className="h-9 w-9 items-center justify-center rounded-full" onPress={() => setIsVenueModalOpen(false)} {...hookProps('team-settings-modal-venue-button-close')}>
+                <Text className="text-[1.1rem] font-bold" style={{ color: experienceTheme.textMuted }} {...hookProps('team-settings-modal-venue-text-close')}>x</Text>
               </Pressable>
             </View>
 
@@ -1540,8 +1788,8 @@ export function TeamSettingsScreen({
               theme={experienceTheme}
               value={venueDraft.name}
             />
-            <View className="flex-row gap-3">
-              <View className="flex-1">
+            <View className="flex-row gap-3" {...hookProps('team-settings-modal-venue-container-region')}>
+              <View className="flex-1" {...hookProps('team-settings-modal-venue-container-state')}>
                 <SettingsField
                   hookId="team-settings-venue-field-state"
                   label="Estado"
@@ -1552,7 +1800,7 @@ export function TeamSettingsScreen({
                   value={venueDraft.regionState}
                 />
               </View>
-              <View className="flex-1">
+              <View className="flex-1" {...hookProps('team-settings-modal-venue-container-city')}>
                 <SettingsField
                   hookId="team-settings-venue-field-city"
                   label="Cidade"
@@ -1582,8 +1830,8 @@ export function TeamSettingsScreen({
               theme={experienceTheme}
               value={venueDraft.addressLine}
             />
-            <View className="flex-row gap-3">
-              <View className="w-[112px]">
+            <View className="flex-row gap-3" {...hookProps('team-settings-modal-venue-container-address-details')}>
+              <View className="w-[112px]" {...hookProps('team-settings-modal-venue-container-number')}>
                 <SettingsField
                   hookId="team-settings-venue-field-number"
                   label="Numero"
@@ -1594,7 +1842,7 @@ export function TeamSettingsScreen({
                   value={venueDraft.addressNumber}
                 />
               </View>
-              <View className="flex-1">
+              <View className="flex-1" {...hookProps('team-settings-modal-venue-container-postal-code')}>
                 <SettingsField
                   hookId="team-settings-venue-field-postal-code"
                   label="CEP"
@@ -1607,17 +1855,17 @@ export function TeamSettingsScreen({
               </View>
             </View>
 
-            <Pressable className="min-h-[54px] items-center justify-center rounded-[18px] px-[18px]" disabled={isVenueSaving} onPress={() => void handleSaveVenue()} style={{ backgroundColor: experienceTheme.accentPrimary }}>
-              <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>{isVenueSaving ? 'Salvando...' : 'Salvar quadra'}</Text>
+            <Pressable className="min-h-[54px] items-center justify-center rounded-lg px-[18px]" disabled={isVenueSaving} onPress={() => void handleSaveVenue()} style={{ backgroundColor: experienceTheme.accentPrimary }} {...hookProps('team-settings-modal-venue-button-save')}>
+              <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }} {...hookProps('team-settings-modal-venue-text-save')}>{isVenueSaving ? 'Salvando...' : 'Salvar quadra'}</Text>
             </Pressable>
-            <Pressable className="min-h-[54px] items-center justify-center rounded-[18px] px-[18px]" disabled={isVenueSaving} onPress={() => setIsVenueModalOpen(false)} style={{ borderColor: experienceTheme.accentPrimary, borderWidth: 1 }}>
-              <Text className="text-[1rem] font-bold leading-6" style={{ color: experienceTheme.accentPrimary }}>Cancelar</Text>
+            <Pressable className="min-h-[54px] items-center justify-center rounded-lg px-[18px]" disabled={isVenueSaving} onPress={() => setIsVenueModalOpen(false)} style={{ borderColor: experienceTheme.accentPrimary, borderWidth: 1 }} {...hookProps('team-settings-modal-venue-button-cancel')}>
+              <Text className="text-[1rem] font-bold leading-6" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-modal-venue-text-cancel')}>Cancelar</Text>
             </Pressable>
           </View>
         </View>
       </Modal>
       </View>
-    </ThemedTextureBackground>
+    </View>
   );
 }
 
@@ -1643,7 +1891,7 @@ function SettingsField({
   return (
     <View className="gap-2" {...hookProps(`${hookId}-container`)}>
       <Text
-        className={labelFont === 'system' ? 'text-[20px] leading-6' : 'font-slab text-[20px] leading-6'}
+        className={labelFont === 'system' ? 'text-xl leading-6' : 'font-slab text-xl leading-6 uppercase'}
         style={{
           color:
             labelTone === 'muted'
@@ -1656,7 +1904,7 @@ function SettingsField({
         {label}
       </Text>
       <TextInput
-        className="min-h-[50px] rounded-[18px] px-4 text-base leading-6"
+        className="min-h-[50px] rounded-lg px-4 text-base leading-6"
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor={theme.textMuted}
@@ -1685,8 +1933,83 @@ function ToggleRow({
 }) {
   return (
     <View className={`flex-row items-center justify-between gap-3 ${compact ? '' : 'min-h-[44px]'}`} {...hookProps(hookId)}>
-      <Text className={`${compact ? 'flex-1 text-[13px] leading-[18px]' : 'flex-1 text-base leading-6'}`} style={{ color: theme.textPrimary }}>{label}</Text>
+      <Text className={`${compact ? 'flex-1 text-base leading-[18px]' : 'flex-1 text-base leading-6'}`} style={{ color: theme.textPrimary }}>{label}</Text>
       <ThemeToggle activeColor={theme.accentPrimary} inactiveColor={theme.borderDefault} onValueChange={onValueChange} value={value} />
+    </View>
+  );
+}
+
+function CategoryGenderToggleRow({
+  ageCategory,
+  categoryLabel,
+  config,
+  modality,
+  onToggleCategory,
+  onToggleGender,
+  theme,
+}: {
+  ageCategory: TeamSquadAgeCategory;
+  categoryLabel: string;
+  config: ModalitySquadConfig;
+  modality: SportModality;
+  onToggleCategory: (modality: SportModality, ageCategory: TeamSquadAgeCategory, value: boolean) => void;
+  onToggleGender: (
+    modality: SportModality,
+    ageCategory: TeamSquadAgeCategory,
+    genderCategory: TeamSquadGenderCategory,
+    value: boolean,
+  ) => void;
+  theme: TeamExperienceTheme;
+}) {
+  const selectedGenders = config.categories[ageCategory] ?? [];
+  const isCategoryActive = selectedGenders.length > 0;
+  const isMaleActive = selectedGenders.includes('MALE');
+  const isFemaleActive = selectedGenders.includes('FEMALE');
+
+  return (
+    <View
+      className="gap-3 rounded-lg border p-3"
+      style={{ backgroundColor: isCategoryActive ? theme.surfaceBase : 'transparent', borderColor: theme.borderDefault }}
+      {...hookProps(`team-settings-category-gender-row-${modality.toLowerCase()}-${ageCategory.toLowerCase()}`)}
+    >
+      <View className="flex-row items-center justify-between gap-3">
+        <Text className="min-w-0 flex-1 font-slab text-2xl leading-7 uppercase" style={{ color: theme.textPrimary }}>
+          {categoryLabel}
+        </Text>
+        <ThemeToggle
+          activeColor={theme.accentPrimary}
+          inactiveColor={theme.borderDefault}
+          onValueChange={(value) => onToggleCategory(modality, ageCategory, value)}
+          value={isCategoryActive}
+        />
+      </View>
+
+      {isCategoryActive ? (
+        <View className="flex-row gap-3 border-t pt-3" style={{ borderColor: `${theme.borderDefault}80` }}>
+          {MODALITY_CATEGORY_GENDER_OPTIONS.map((option) => {
+            const value = option.value;
+            const isGenderActive = value === 'MALE' ? isMaleActive : isFemaleActive;
+
+            const classNameGenre =
+              value === 'MALE'
+                ? 'min-w-0 flex-1 flex-row items-center justify-start gap-3'
+                : 'min-w-0 flex-1 flex-row items-center justify-end gap-3';
+            return (
+              <View className={classNameGenre} key={value}>
+                <Text className="min-w-0 text-[18px] leading-6" style={{ color: theme.textPrimary }} numberOfLines={1}>
+                  {value === 'MALE' ? 'Masculino' : 'Feminino'}
+                </Text>
+                <ThemeToggle
+                  activeColor={theme.accentPrimary}
+                  inactiveColor={theme.borderDefault}
+                  onValueChange={(nextValue) => onToggleGender(modality, ageCategory, value, nextValue)}
+                  value={isGenderActive}
+                />
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -1707,7 +2030,7 @@ function SmallActionButton({
   return (
     <Pressable
       accessibilityRole="button"
-      className="min-h-[42px] items-center justify-center rounded-full px-3 py-2"
+      className="min-h-[42px] items-center justify-center rounded-lg px-2 py-2"
       onPress={onPress}
       style={{
         backgroundColor: variant === 'primary' ? theme.accentPrimary : variant === 'secondary' ? theme.surfaceCard : 'transparent',
@@ -1717,8 +2040,43 @@ function SmallActionButton({
       {...hookProps(hookId)}
     >
       <Text
-        className="text-[13px] font-bold leading-[18px]"
+        className="text-base font-bold leading-[18px]"
         style={{ color: variant === 'primary' ? theme.accentOnPrimary : theme.textPrimary }}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function SquadOptionChip({
+  hookId,
+  isSelected,
+  label,
+  onPress,
+  theme,
+}: {
+  hookId: string;
+  isSelected: boolean;
+  label: string;
+  onPress: () => void;
+  theme: TeamExperienceTheme;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      className="rounded-full border px-4 py-2"
+      onPress={onPress}
+      style={{
+        backgroundColor: isSelected ? theme.accentPrimary : theme.surfaceBase,
+        borderColor: isSelected ? theme.accentPrimary : theme.borderDefault,
+      }}
+      {...hookProps(hookId)}
+    >
+      <Text
+        className="text-base font-bold leading-6"
+        style={{ color: isSelected ? theme.accentOnPrimary : theme.textPrimary }}
+        {...hookProps(`${hookId}-text`)}
       >
         {label}
       </Text>
@@ -1730,6 +2088,7 @@ function VenueActionButton({
   destructive = false,
   disabled = false,
   enabledIcon = false,
+  hookId,
   iconType,
   label,
   onPress,
@@ -1738,6 +2097,7 @@ function VenueActionButton({
   destructive?: boolean;
   disabled?: boolean;
   enabledIcon?: boolean;
+  hookId?: string;
   iconType?: 'edit' | 'remove' | React.ComponentProps<typeof Ionicons>['name'];
   label: string;
   onPress: () => void;
@@ -1749,10 +2109,11 @@ function VenueActionButton({
   return (
     <Pressable
       accessibilityRole="button"
-      className="min-h-[36px] min-w-[36px] items-center justify-center rounded-full border px-2"
+      className="min-h-[36px] min-w-[36px] items-center justify-center px-2"
       disabled={disabled}
       onPress={onPress}
       style={{ borderColor: color, opacity: disabled ? 0.55 : 1 }}
+      {...(hookId ? hookProps(hookId) : {})}
     >
       {enabledIcon && iconName ? (
         <Ionicons color={color} name={iconName} size={20} classes="py-2" />
@@ -1776,10 +2137,12 @@ function getVenueActionIconName(iconType?: 'edit' | 'remove' | React.ComponentPr
 }
 
 function ColorPreview({
+  hookId,
   onPress,
   theme,
   value,
 }: {
+  hookId?: string;
   onPress: () => void;
   theme: TeamExperienceTheme;
   value: string;
@@ -1789,9 +2152,10 @@ function ColorPreview({
   return (
     <Pressable
       accessibilityRole="button"
-      className="h-12 w-12 items-center justify-center overflow-hidden rounded-[16px]"
+      className="h-12 w-12 items-center justify-center overflow-hidden rounded-full"
       onPress={onPress}
       style={{ backgroundColor: normalized ?? theme.surfaceBase, borderColor: theme.borderDefault, borderWidth: 1 }}
+      {...(hookId ? hookProps(hookId) : {})}
     >
       {!normalized ? <View className="h-[3px] w-[72px] -rotate-45 bg-[#D72638]" /> : null}
     </Pressable>
@@ -1815,14 +2179,14 @@ function LayoutColorSelect({
 }) {
   return (
     <View className="gap-2" {...hookProps(hookId)}>
-      <Text className="font-slab text-[20px] leading-6" style={{ color: theme.accentPrimary }}>{label}</Text>
+      <Text className="font-slab text-[20px] leading-6 uppercase" style={{ color: theme.accentPrimary }}>{label}</Text>
       <View className="flex-row gap-3">
         {(['FIRST_COLOR', 'SECOND_COLOR', 'THIRD_COLOR'] as LayoutColorSource[]).map((option) => {
           const isSelected = option === value;
           return (
             <Pressable
               accessibilityRole="button"
-              className="flex-1 rounded-[18px] p-3"
+              className="flex-1 rounded-lg p-3"
               key={option}
               onPress={() => onChange(option)}
               style={{
@@ -1863,16 +2227,16 @@ function ThemeTokenEditorRow({
   return (
     <Pressable
       accessibilityRole="button"
-      className="flex-row items-center gap-3 rounded-[20px] p-4"
+      className="flex-row items-start gap-3 rounded-xl p-4"
       onPress={onPress}
       style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault, borderWidth: 1 }}
       {...hookProps(hookId)}
     >
-      <View className="h-12 w-12 items-center justify-center overflow-hidden rounded-[16px]" style={{ backgroundColor: normalized ?? theme.surfaceCard, borderColor: theme.borderDefault, borderWidth: 1 }}>
+      <View className="h-12 w-12 items-center justify-center overflow-hidden rounded-full" style={{ backgroundColor: normalized ?? theme.surfaceCard, borderColor: theme.borderDefault, borderWidth: 1 }}>
         {!normalized ? <View className="h-[3px] w-[72px] -rotate-45 bg-[#D72638]" /> : null}
       </View>
       <View className="flex-1 gap-1">
-        <Text className="font-slab text-[20px] leading-6" style={{ color: theme.accentPrimary }}>
+        <Text className="text-xl leading-6" style={{ color: theme.accentPrimary }}>
           {label}
         </Text>
         <Text className="text-sm leading-5" style={{ color: theme.textMuted }}>
@@ -1993,16 +2357,93 @@ function createDisplayNameSuggestion(name: string) {
     .join(' ');
 }
 
-function getModalityLabel(modality: SportModality) {
-  if (modality === 'FIELD') {
-    return 'Campo';
+function buildModalitySquadConfigs(
+  modalities: SportModality[],
+  squads: TeamSquad[],
+): Partial<Record<SportModality, ModalitySquadConfig>> {
+  return normalizeTeamModalities(modalities).reduce<Partial<Record<SportModality, ModalitySquadConfig>>>((configs, modality) => {
+    const modalitySquads = squads.filter((squad) => squad.modality === modality);
+
+    configs[modality] = modalitySquads.length
+      ? buildModalitySquadConfigFromSquads(modalitySquads)
+      : buildDefaultModalitySquadConfig();
+
+    return configs;
+  }, {});
+}
+
+function buildModalitySquadConfigFromSquads(squads: TeamSquad[]): ModalitySquadConfig {
+  return squads.reduce<ModalitySquadConfig>((config, squad) => {
+    const ageCategory = normalizeModalityConfigAgeCategory(squad.age_category);
+    const genderCategory = normalizeModalityConfigGenderCategory(squad.gender_category);
+    const currentGenders = config.categories[ageCategory] ?? [];
+
+    config.categories[ageCategory] = uniqueValues([...currentGenders, genderCategory]);
+    return config;
+  }, { categories: {} });
+}
+
+function normalizeModalityConfigAgeCategory(ageCategory: TeamSquadAgeCategory): TeamSquadAgeCategory {
+  return ageCategory === 'OPEN' ? 'ADULT' : ageCategory;
+}
+
+function normalizeModalityConfigGenderCategory(genderCategory: TeamSquadGenderCategory): TeamSquadGenderCategory {
+  return genderCategory === 'NOT_APPLICABLE' || genderCategory === 'MIXED' ? 'MALE' : genderCategory;
+}
+
+function buildDefaultModalitySquadConfig(): ModalitySquadConfig {
+  return {
+    categories: {
+      ADULT: ['MALE'],
+    },
+  };
+}
+
+function buildTeamSquadConfigurationPayloads(
+  modalities: SportModality[],
+  configs: Partial<Record<SportModality, ModalitySquadConfig>>,
+): TeamSquadConfigurationPayload[] {
+  return normalizeTeamModalities(modalities).map((modality) => {
+    const config = configs[modality] ?? buildDefaultModalitySquadConfig();
+
+    return {
+      categories: getConfiguredAgeCategories(config).map((ageCategory) => ({
+        ageCategory,
+        genderCategories: config.categories[ageCategory] ?? [],
+      })),
+      modality,
+    };
+  });
+}
+
+function isModalityConfigured(config?: ModalitySquadConfig) {
+  return getConfiguredAgeCategories(config).length > 0;
+}
+
+function getConfiguredAgeCategories(config?: ModalitySquadConfig): TeamSquadAgeCategory[] {
+  if (!config) {
+    return [];
   }
 
-  if (modality === 'SOCIETY') {
-    return 'Society';
+  return SQUAD_AGE_OPTIONS
+    .map((option) => option.value)
+    .filter((ageCategory) => (config.categories[ageCategory] ?? []).length > 0);
+}
+
+function getConfiguredGenderCategories(config?: ModalitySquadConfig): TeamSquadGenderCategory[] {
+  if (!config) {
+    return [];
   }
 
-  return 'Futsal';
+  return uniqueValues(
+    Object.values(config.categories)
+      .flat()
+      .filter((genderCategory): genderCategory is TeamSquadGenderCategory => Boolean(genderCategory)),
+  );
+}
+
+function uniqueValues<TValue extends string>(values: TValue[]): TValue[] {
+  return Array.from(new Set(values));
 }
 
 function buildEmptyVenueDraft(): TeamVenueDraft {
@@ -2063,10 +2504,6 @@ function getColorSourceLabel(source: LayoutColorSource) {
   }
 
   return 'Terceira cor';
-}
-
-function getSocialPlatformLabel(platform: SocialPlatform) {
-  return SOCIAL_PLATFORMS.find((item) => item.platform === platform)?.label ?? platform;
 }
 
 function getSocialStatusLabel(status: SocialConnectionStatus) {
@@ -2169,86 +2606,4 @@ function clearInstagramCallbackParams(url: URL) {
   url.searchParams.delete('error_reason');
   url.searchParams.delete('state');
   window.history.replaceState({}, '', `${url.pathname}${url.search}`);
-}
-
-function normalizeHexColor(value: string) {
-  const trimmed = value.trim().toUpperCase();
-
-  if (!trimmed) {
-    return null;
-  }
-
-  const normalized = trimmed.startsWith('#') ? trimmed : `#${trimmed}`;
-  return /^#([0-9A-F]{6})$/.test(normalized) ? normalized : null;
-}
-
-function buildColorSwatchRows() {
-  const columns = 10;
-  const rowsCount = 10;
-  const rows: string[][] = [];
-
-  rows.push(Array.from({ length: columns }, (_, index) => (index === 0 ? NO_COLOR_VALUE : '#FFFFFF')));
-
-  for (let rowIndex = 1; rowIndex < rowsCount; rowIndex += 1) {
-    const progress = rowIndex / Math.max(rowsCount - 1, 1);
-    const lightness = 100 - progress * 100;
-    rows.push(
-      Array.from({ length: columns }, (_, columnIndex) => {
-        if (columnIndex === 0) {
-          return hslToHex(0, 0, lightness);
-        }
-
-        const hue = ((columnIndex - 1) / Math.max(columns - 2, 1)) * 320;
-        const saturation = 72;
-
-        if (rowIndex === rowsCount - 1) {
-          return '#000000';
-        }
-
-        const softenedLightness = Math.max(0, Math.min(100, lightness));
-        return hslToHex(hue, saturation, softenedLightness);
-      }),
-    );
-  }
-
-  return rows;
-}
-
-function hslToHex(hue: number, saturation: number, lightness: number) {
-  const s = saturation / 100;
-  const l = lightness / 100;
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const h = hue / 60;
-  const x = c * (1 - Math.abs((h % 2) - 1));
-  let red = 0;
-  let green = 0;
-  let blue = 0;
-
-  if (h >= 0 && h < 1) {
-    red = c;
-    green = x;
-  } else if (h >= 1 && h < 2) {
-    red = x;
-    green = c;
-  } else if (h >= 2 && h < 3) {
-    green = c;
-    blue = x;
-  } else if (h >= 3 && h < 4) {
-    green = x;
-    blue = c;
-  } else if (h >= 4 && h < 5) {
-    red = x;
-    blue = c;
-  } else {
-    red = c;
-    blue = x;
-  }
-
-  const m = l - c / 2;
-  const toHex = (value: number) =>
-    Math.round((value + m) * 255)
-      .toString(16)
-      .padStart(2, '0');
-
-  return `#${toHex(red)}${toHex(green)}${toHex(blue)}`.toUpperCase();
 }

@@ -4,6 +4,7 @@ type ThemeToggleProps = {
   activeColor: string;
   inactiveColor: string;
   disabled?: boolean;
+  hookId?: string;
   onValueChange: (value: boolean) => void;
   value: boolean;
 };
@@ -11,6 +12,7 @@ type ThemeToggleProps = {
 export function ThemeToggle({
   activeColor,
   disabled = false,
+  hookId,
   inactiveColor,
   onValueChange,
   value,
@@ -29,6 +31,7 @@ export function ThemeToggle({
         backgroundColor: trackColor,
         opacity: disabled ? 0.5 : 1,
       }}
+      {...(hookId ? hookProps(hookId) : {})}
     >
       <View
         className="h-[22px] w-[22px] rounded-full"
@@ -41,4 +44,11 @@ export function ThemeToggle({
       />
     </Pressable>
   );
+}
+
+function hookProps(id: string) {
+  return {
+    nativeID: id,
+    testID: id,
+  };
 }

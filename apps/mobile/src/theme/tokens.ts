@@ -82,13 +82,13 @@ export const defaultTheme: AppTheme = {
     950: '#030712',
   },
   border: {
-    default: '#5A5A5A',
+    default: 'rgba(40,40,40,1)',
     emphasis: '#F2AD24',
     subtle: '#2C2C2C',
   },
   color: {
     accent: '#F2AD24',
-    background: '#0E0E0E',
+    background: '#0c0c0c',
     danger: '#FF7B7B',
     primary: '#F2AD24',
     secondary: '#D99612',

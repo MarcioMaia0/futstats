@@ -11,6 +11,7 @@ related_documents:
   - Table_Spec_team_members.md
   - Table_Spec_team_join_requests.md
   - Table_Spec_team_players.md
+  - Table_Spec_team_squad_staff_assignments.md
   - Table_Spec_users.md
 ---
 
@@ -30,6 +31,10 @@ Especificar `user_team_roles`: papéis contextuais de gestão ou participação 
 - este usuário é presidente, diretor ou comissão neste time?
 - este usuário deve receber notificações operacionais do time?
 
+Essas respostas são globais ao time.
+
+Quando a função precisa ser limitada a uma modalidade/categoria/gênero, o vínculo específico deve ficar em `team_squad_staff_assignments`.
+
 `user_team_roles` não responde sozinho perguntas como:
 
 - esta pessoa pertence ao time?
@@ -41,6 +46,7 @@ Essas respostas pertencem, respectivamente, a:
 - `team_members`
 - `team_players`
 - tabelas de partida
+- `team_squad_staff_assignments`, quando a pergunta envolver função interna em uma categoria operacional específica
 
 ## Campos
 

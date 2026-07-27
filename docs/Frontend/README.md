@@ -44,3 +44,14 @@ Antes de definir novo componente, fluxo ou hook, consultar `Reusable_Building_Bl
 - `Screens/Icon_Preview.md`
 
 Essas telas refletem o estado atual do app mobile com Supabase, elenco real, quadros por modalidade, solicitações e padronização visual por ícones.
+
+## Próxima evolução estrutural
+
+O app passará a suportar categorias operacionais do time por `team_squads`, combinando modalidade, idade e gênero.
+
+Essa evolução deve começar por:
+
+- documentação e migrations;
+- Team Settings para cadastro de categorias;
+- Team Roster para leitura filtrada por categoria;
+- configuração de integrante para vincular o mesmo `player` a uma ou mais categorias.

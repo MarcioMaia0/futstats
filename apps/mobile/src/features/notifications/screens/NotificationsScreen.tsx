@@ -7,19 +7,43 @@ import { ThemeToggle } from '../../../components/inputs/ThemeToggle';
 import { ThemedTextureBackground } from '../../../components/layout/ThemedTextureBackground';
 import { BackCircleButton } from '../../../components/navigation/BackCircleButton';
 import { TeamExperienceBottomBar } from '../../../components/navigation/TeamExperienceBottomBar';
-import { getModalityLabel } from '../../../config/modalityPositions';
+import { isBinaryPersonGender, type PersonGender } from '../../../config/personGender';
 import {
   resolveExperienceTheme,
   type TeamExperienceTheme,
   type TeamExperienceThemeOverrides,
   type UserThemePreferenceKey,
 } from '../../../theme/teamExperienceTheme';
-import type { ApprovedMembershipMode, ModalityFrameCounts, SportModality, TeamSummary } from '../../teams/services/teamService';
+import {
+  fetchTeamSquads,
+  type ApprovedMembershipMode,
+  type ModalityFrameCounts,
+  type SportModality,
+  type TeamSquad,
+  type TeamSummary,
+} from '../../teams/services/teamService';
 import {
   NotificationCard,
   type NotificationCardItem,
   type NotificationFilterKey,
 } from '../components/NotificationCard';
+import { TeamJoinRequestNotificationModal } from '../components/modals/TeamJoinRequestNotificationModal';
+import {
+  buildApprovalSportContextPayload,
+  buildApprovalStaffSquadIdsPayload,
+  EMPTY_APPROVAL_TOGGLES,
+  hasApprovalPlayerSportContextSelection,
+  hasApprovalStaffSportContextSelection,
+  isSquadCompatibleWithApplicantGender,
+  mapApprovalModeToToggles,
+  normalizeApprovalPlayerSportContexts,
+  normalizeApprovalStaffSportContexts,
+  resolveApprovalModeFromToggles,
+  type ApprovalPlayerFrameChoice,
+  type ApprovalPlayerSportContext,
+  type ApprovalStaffSportContext,
+  type ApprovalToggles,
+} from '../components/modals/teamJoinRequestApproval';
 import {
   approveJoinRequest,
   fetchNotificationsFeed,
@@ -43,19 +67,6 @@ type NotificationsScreenProps = {
   themeOverrides?: TeamExperienceThemeOverrides | null;
 };
 
-type ApprovalToggles = {
-  committee: boolean;
-  director: boolean;
-  player: boolean;
-  president: boolean;
-};
-
-type ApprovalPlayerFrameType = 'UNASSIGNED' | 'FIRST_FRAME' | 'SECOND_FRAME';
-
-type ApprovalPlayerSportContext = {
-  frameType: ApprovalPlayerFrameType;
-};
-
 type NotificationLeadVisual =
   | { kind: 'team'; crestUrl?: string | null }
   | { kind: 'person'; avatarUrl?: string | null }
@@ -69,19 +80,43 @@ const FILTERS: Array<{ key: NotificationFilterKey; label: string }> = [
   { key: 'games', label: 'Jogos' },
 ];
 
-const EMPTY_APPROVAL_TOGGLES: ApprovalToggles = {
-  committee: false,
-  director: false,
-  player: false,
-  president: false,
-};
-
 const FAKE_JOIN_REQUEST_ID = 'fake-join-request-preview';
-const FAKE_JOIN_REQUEST_MODALITIES: SportModality[] = ['FUTSAL', 'SOCIETY'];
 const FAKE_JOIN_REQUEST_FRAME_COUNTS: ModalityFrameCounts = {
   FUTSAL: 2,
   SOCIETY: 2,
 };
+const FAKE_JOIN_REQUEST_SQUADS: TeamSquad[] = [
+  {
+    age_category: 'SUB_17',
+    display_order: 1,
+    gender_category: 'MALE',
+    id: 'fake-futsal-sub17-male',
+    modality: 'FUTSAL',
+    name: 'Futsal Sub-17 Masculino',
+    status: 'ACTIVE',
+    team_id: 'fake-team-preview',
+  },
+  {
+    age_category: 'SUB_20',
+    display_order: 2,
+    gender_category: 'MALE',
+    id: 'fake-futsal-sub20-male',
+    modality: 'FUTSAL',
+    name: 'Futsal Sub-20 Masculino',
+    status: 'ACTIVE',
+    team_id: 'fake-team-preview',
+  },
+  {
+    age_category: 'ADULT',
+    display_order: 3,
+    gender_category: 'MALE',
+    id: 'fake-society-adult-male',
+    modality: 'SOCIETY',
+    name: 'Society Adulto Masculino',
+    status: 'ACTIVE',
+    team_id: 'fake-team-preview',
+  },
+];
 
 function hasNotificationAttention(item: NotificationCardItem) {
   return !item.read || item.pendingAction;
@@ -114,9 +149,15 @@ export function NotificationsScreen({
   const [selectedNotificationId, setSelectedNotificationId] = useState<string | null>(null);
   const [selectedApprovalMode, setSelectedApprovalMode] = useState<ApprovedMembershipMode | null>(null);
   const [approvalToggles, setApprovalToggles] = useState<ApprovalToggles>(EMPTY_APPROVAL_TOGGLES);
+  const [approvalPlayerActiveModality, setApprovalPlayerActiveModality] = useState<SportModality | null>(null);
   const [approvalPlayerSportContexts, setApprovalPlayerSportContexts] = useState<
-    Partial<Record<SportModality, ApprovalPlayerSportContext>>
+    Partial<Record<string, ApprovalPlayerSportContext>>
   >({});
+  const [approvalCommitteeActiveModality, setApprovalCommitteeActiveModality] = useState<SportModality | null>(null);
+  const [approvalCommitteeSportContexts, setApprovalCommitteeSportContexts] = useState<
+    Partial<Record<string, ApprovalStaffSportContext>>
+  >({});
+  const [approvalTeamSquads, setApprovalTeamSquads] = useState<TeamSquad[]>(initialJoinRequestWizardOpen ? FAKE_JOIN_REQUEST_SQUADS : []);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -132,13 +173,6 @@ export function NotificationsScreen({
   );
   const experienceTheme = experienceAppearance.theme;
   const modalMaxHeight = Math.max(220, height - 24);
-  const approvalModalities = useMemo(
-    () =>
-      normalizeApprovalModalities(
-        team?.modalities?.length ? team.modalities : initialJoinRequestWizardOpen ? FAKE_JOIN_REQUEST_MODALITIES : [],
-      ),
-    [initialJoinRequestWizardOpen, team?.modalities],
-  );
   const approvalFrameCounts = useMemo(
     () => ({
       ...(initialJoinRequestWizardOpen ? FAKE_JOIN_REQUEST_FRAME_COUNTS : {}),
@@ -146,6 +180,42 @@ export function NotificationsScreen({
     }),
     [initialJoinRequestWizardOpen, team?.modality_frame_counts],
   );
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadTeamSquads() {
+      if (initialJoinRequestWizardOpen) {
+        setApprovalTeamSquads(FAKE_JOIN_REQUEST_SQUADS.map((squad) => ({ ...squad, team_id: team?.id ?? squad.team_id })));
+        return;
+      }
+
+      if (!team?.id) {
+        setApprovalTeamSquads([]);
+        return;
+      }
+
+      try {
+        const squads = await fetchTeamSquads(team.id);
+
+        if (isMounted) {
+          setApprovalTeamSquads(squads);
+        }
+      } catch (error) {
+        console.warn('Could not load team squads for join request approval.', error);
+
+        if (isMounted) {
+          setApprovalTeamSquads([]);
+        }
+      }
+    }
+
+    void loadTeamSquads();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [initialJoinRequestWizardOpen, team?.id]);
 
   useEffect(() => {
     let isMounted = true;
@@ -166,7 +236,10 @@ export function NotificationsScreen({
           setSelectedNotificationId(fakeJoinRequest.id);
           setSelectedApprovalMode(null);
           setApprovalToggles(EMPTY_APPROVAL_TOGGLES);
+          setApprovalPlayerActiveModality(null);
           setApprovalPlayerSportContexts({});
+          setApprovalCommitteeActiveModality(null);
+          setApprovalCommitteeSportContexts({});
           onUnreadNotificationsChange?.(true);
           return;
         }
@@ -181,7 +254,10 @@ export function NotificationsScreen({
         setSelectedNotificationId(null);
         setSelectedApprovalMode(null);
         setApprovalToggles(EMPTY_APPROVAL_TOGGLES);
+        setApprovalPlayerActiveModality(null);
         setApprovalPlayerSportContexts({});
+        setApprovalCommitteeActiveModality(null);
+        setApprovalCommitteeSportContexts({});
         onUnreadNotificationsChange?.(result.items.some(hasNotificationAttention));
       } catch (error) {
         if (!isMounted) {
@@ -210,18 +286,67 @@ export function NotificationsScreen({
     () => notificationsState.find((item) => item.id === selectedNotificationId) ?? null,
     [notificationsState, selectedNotificationId],
   );
+  const selectedApplicantGender =
+    selectedNotification?.type === 'TEAM_JOIN_REQUEST_CREATED' ? selectedNotification.applicantGender ?? null : null;
+  const compatibleApprovalSquads = useMemo(
+    () => approvalTeamSquads.filter((squad) => isSquadCompatibleWithApplicantGender(squad, selectedApplicantGender)),
+    [approvalTeamSquads, selectedApplicantGender],
+  );
 
   useEffect(() => {
     if (selectedNotification?.type !== 'TEAM_JOIN_REQUEST_CREATED') {
       setSelectedApprovalMode(null);
       setApprovalToggles(EMPTY_APPROVAL_TOGGLES);
+      setApprovalPlayerActiveModality(null);
       setApprovalPlayerSportContexts({});
+      setApprovalCommitteeActiveModality(null);
+      setApprovalCommitteeSportContexts({});
       return;
     }
 
     const nextToggles = mapApprovalModeToToggles(selectedApprovalMode);
     setApprovalToggles(nextToggles);
   }, [selectedApprovalMode, selectedNotification]);
+
+  useEffect(() => {
+    if (!approvalToggles.player) {
+      setApprovalPlayerActiveModality(null);
+      setApprovalPlayerSportContexts({});
+      return;
+    }
+
+    setApprovalPlayerActiveModality((current) => {
+      if (current && compatibleApprovalSquads.some((squad) => squad.modality === current)) {
+        return current;
+      }
+
+      return compatibleApprovalSquads[0]?.modality ?? null;
+    });
+
+    setApprovalPlayerSportContexts((contexts) =>
+      normalizeApprovalPlayerSportContexts(contexts, compatibleApprovalSquads),
+    );
+  }, [approvalToggles.player, compatibleApprovalSquads]);
+
+  useEffect(() => {
+    if (!approvalToggles.committee) {
+      setApprovalCommitteeActiveModality(null);
+      setApprovalCommitteeSportContexts({});
+      return;
+    }
+
+    setApprovalCommitteeActiveModality((current) => {
+      if (current && approvalTeamSquads.some((squad) => squad.modality === current)) {
+        return current;
+      }
+
+      return approvalTeamSquads[0]?.modality ?? null;
+    });
+
+    setApprovalCommitteeSportContexts((contexts) =>
+      normalizeApprovalStaffSportContexts(contexts, approvalTeamSquads),
+    );
+  }, [approvalToggles.committee, approvalTeamSquads]);
 
   const filteredNotifications = useMemo(
     () =>
@@ -256,6 +381,10 @@ export function NotificationsScreen({
       setSelectedNotificationId(null);
       setSelectedApprovalMode(null);
       setApprovalToggles(EMPTY_APPROVAL_TOGGLES);
+      setApprovalPlayerActiveModality(null);
+      setApprovalPlayerSportContexts({});
+      setApprovalCommitteeActiveModality(null);
+      setApprovalCommitteeSportContexts({});
     }
   }
 
@@ -282,7 +411,10 @@ export function NotificationsScreen({
     setSelectedNotificationId(null);
     setSelectedApprovalMode(null);
     setApprovalToggles(EMPTY_APPROVAL_TOGGLES);
+    setApprovalPlayerActiveModality(null);
     setApprovalPlayerSportContexts({});
+    setApprovalCommitteeActiveModality(null);
+    setApprovalCommitteeSportContexts({});
   }
 
   function handleToggleApprovalRole(role: keyof ApprovalToggles, value: boolean) {
@@ -312,15 +444,27 @@ export function NotificationsScreen({
 
       if (role === 'player') {
         if (value) {
-          const fallbackModality = approvalModalities[0] ?? null;
+          const fallbackSquad = compatibleApprovalSquads[0] ?? null;
 
-          if (fallbackModality) {
-            setApprovalPlayerSportContexts((contexts) =>
-              ensureApprovalPlayerSportContext(contexts, fallbackModality, approvalFrameCounts),
-            );
+          if (fallbackSquad) {
+            setApprovalPlayerActiveModality(fallbackSquad.modality);
           }
         } else {
+          setApprovalPlayerActiveModality(null);
           setApprovalPlayerSportContexts({});
+        }
+      }
+
+      if (role === 'committee') {
+        if (value) {
+          const fallbackSquad = approvalTeamSquads[0] ?? null;
+
+          if (fallbackSquad) {
+            setApprovalCommitteeActiveModality(fallbackSquad.modality);
+          }
+        } else {
+          setApprovalCommitteeActiveModality(null);
+          setApprovalCommitteeSportContexts({});
         }
       }
 
@@ -329,20 +473,55 @@ export function NotificationsScreen({
   }
 
   function handleSelectApprovalPlayerModality(modality: SportModality) {
-    setApprovalPlayerSportContexts((contexts) => toggleApprovalPlayerSportContext(contexts, modality, approvalFrameCounts));
+    setApprovalPlayerActiveModality(modality);
   }
 
-  function handleSelectApprovalPlayerFrameType(modality: SportModality, frameType: ApprovalPlayerFrameType) {
+  function handleSelectApprovalCommitteeModality(modality: SportModality) {
+    setApprovalCommitteeActiveModality(modality);
+  }
+
+  function handleSelectApprovalPlayerFrameType(squad: TeamSquad, frameType: ApprovalPlayerFrameChoice) {
     setApprovalPlayerSportContexts((contexts) => {
-      const currentContext = contexts[modality] ?? {
-        frameType: getDefaultApprovalFrameTypeForModality(modality, approvalFrameCounts),
-      };
+      if (!compatibleApprovalSquads.some((availableSquad) => availableSquad.id === squad.id)) {
+        return contexts;
+      }
+
+      const nextContexts = { ...contexts };
+
+      if (frameType === 'NONE') {
+        delete nextContexts[squad.id];
+        return nextContexts;
+      }
 
       return {
-        ...contexts,
-        [modality]: {
-          ...currentContext,
+        ...nextContexts,
+        [squad.id]: {
           frameType,
+          modality: squad.modality,
+          squadId: squad.id,
+        },
+      };
+    });
+  }
+
+  function handleToggleApprovalCommitteeSquad(squad: TeamSquad) {
+    setApprovalCommitteeSportContexts((contexts) => {
+      if (!approvalTeamSquads.some((availableSquad) => availableSquad.id === squad.id)) {
+        return contexts;
+      }
+
+      const nextContexts = { ...contexts };
+
+      if (nextContexts[squad.id]) {
+        delete nextContexts[squad.id];
+        return nextContexts;
+      }
+
+      return {
+        ...nextContexts,
+        [squad.id]: {
+          modality: squad.modality,
+          squadId: squad.id,
         },
       };
     });
@@ -350,6 +529,21 @@ export function NotificationsScreen({
 
   async function handleApproveJoinRequest(item: NotificationCardItem) {
     if (item.type !== 'TEAM_JOIN_REQUEST_CREATED' || !item.joinRequestId || !selectedApprovalMode) {
+      return;
+    }
+
+    if (approvalToggles.player && !isBinaryPersonGender(selectedApplicantGender)) {
+      setErrorMessage('A pessoa precisa informar Masculino ou Feminino antes de entrar como atleta.');
+      return;
+    }
+
+    if (approvalToggles.player && !hasApprovalPlayerSportContextSelection(approvalPlayerSportContexts, compatibleApprovalSquads)) {
+      setErrorMessage('Selecione pelo menos uma categoria compatível para aprovar como atleta.');
+      return;
+    }
+
+    if (approvalToggles.committee && approvalTeamSquads.length && !hasApprovalStaffSportContextSelection(approvalCommitteeSportContexts, approvalTeamSquads)) {
+      setErrorMessage('Selecione pelo menos uma categoria para aprovar como comissão.');
       return;
     }
 
@@ -361,7 +555,12 @@ export function NotificationsScreen({
     try {
       setIsSubmitting(true);
       setErrorMessage(null);
-      await approveJoinRequest(item.joinRequestId, selectedApprovalMode);
+      await approveJoinRequest(item.joinRequestId, selectedApprovalMode, {
+        sportContexts: approvalToggles.player ? buildApprovalSportContextPayload(approvalPlayerSportContexts) : [],
+        staffSquadIdsByRole: approvalToggles.committee
+          ? { COMMITTEE: buildApprovalStaffSquadIdsPayload(approvalCommitteeSportContexts) }
+          : {},
+      });
       await reloadNotifications();
     } catch (error) {
       console.warn('Could not approve join request.', error);
@@ -394,14 +593,30 @@ export function NotificationsScreen({
     }
   }
 
+  const isApproveDisabled =
+    !selectedApprovalMode
+    || isSubmitting
+    || (
+      approvalToggles.player
+      && (
+        !isBinaryPersonGender(selectedApplicantGender)
+        || !hasApprovalPlayerSportContextSelection(approvalPlayerSportContexts, compatibleApprovalSquads)
+      )
+    )
+    || (
+      approvalToggles.committee
+      && approvalTeamSquads.length > 0
+      && !hasApprovalStaffSportContextSelection(approvalCommitteeSportContexts, approvalTeamSquads)
+    );
+
   return (
-    <ThemedTextureBackground baseColor={experienceTheme.surfaceBase} mode={experienceAppearance.mode}>
+    <View className="flex-1" style={{ backgroundColor: experienceTheme.surfaceBase }}>
       <View className="flex-1 bg-transparent" {...hookProps('notifications-container-main')}>
         <View className="flex-row items-center justify-between px-4 pb-4 pt-3" {...hookProps('notifications-container-header')}>
           <BackCircleButton onPress={onBack} theme={experienceTheme} {...hookProps('notifications-button-back')} />
           <View className="items-end gap-1" {...hookProps('notifications-container-header-text')}>
             <Text
-              className="font-slab text-[1.5rem] leading-[1.8rem]"
+              className="font-slab text-4xl uppercase"
               style={{ color: experienceTheme.accentPrimary }}
               {...hookProps('notifications-text-title')}
             >
@@ -413,25 +628,25 @@ export function NotificationsScreen({
 
         <View className="flex-1" {...hookProps('notifications-container-body')}>
           <View className="px-4 pb-3" {...hookProps('notifications-container-filters-shell')}>
-            <View className="flex-row flex-wrap gap-2" {...hookProps('notifications-container-filters')}>
+            <View className="flex-row flex-wrap gap-1" {...hookProps('notifications-container-filters')}>
               {FILTERS.map((filter) => {
                 const active = filter.key === activeFilter;
 
                 return (
                   <Pressable
                     accessibilityRole="button"
-                    className="min-h-8 items-center justify-center rounded-full px-3 py-[6px]"
+                    className="min-h-8 items-center justify-center rounded-lg px-2 py-[6px]"
                     key={filter.key}
                     onPress={() => setActiveFilter(filter.key)}
                     style={{
-                      backgroundColor: active ? experienceTheme.accentPrimary : 'transparent',
+                      backgroundColor: active ? experienceTheme.accentPrimary : experienceTheme.surfaceBase,
                       borderColor: active ? experienceTheme.accentPrimary : experienceTheme.borderDefault,
                       borderWidth: 1,
                     }}
                     {...hookProps(`notifications-filter-${filter.key}`)}
                   >
                     <Text
-                      className="text-[14px] font-bold leading-4"
+                      className="text-lg leading-4"
                       style={{ color: active ? experienceTheme.accentOnPrimary : experienceTheme.textPrimary }}
                     >
                       {filter.label}
@@ -450,7 +665,7 @@ export function NotificationsScreen({
           >
             {errorMessage ? (
               <View
-                className="rounded-[26px] border px-5 py-4"
+                className="rounded-xl border px-5 py-4"
                 style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault }}
                 {...hookProps('notifications-card-error')}
               >
@@ -462,11 +677,11 @@ export function NotificationsScreen({
 
             {isLoading ? (
               <View
-                className="rounded-[26px] border px-5 py-6"
+                className="rounded-xl border px-5 py-6"
                 style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault }}
                 {...hookProps('notifications-card-loading')}
               >
-                <Text className="font-slab text-[1.3rem] leading-[1.6rem]" style={{ color: experienceTheme.accentPrimary }}>
+                <Text className="font-slab text-[1.3rem] leading-[1.6rem] uppercase" style={{ color: experienceTheme.accentPrimary }}>
                   Carregando notificações
                 </Text>
                 <Text className="mt-2 text-[0.95rem] leading-6" style={{ color: experienceTheme.textMuted }}>
@@ -479,7 +694,7 @@ export function NotificationsScreen({
               ))
             ) : (
               <View
-                className="mt-5 rounded-[26px] border border-dashed px-5 py-6"
+                className="mt-5 rounded-xl border border-dashed px-5 py-6"
                 style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault }}
                 {...hookProps('notifications-card-empty')}
               >
@@ -502,9 +717,36 @@ export function NotificationsScreen({
 
         <Modal animationType="fade" transparent visible={selectedNotification !== null} onRequestClose={handleCloseNotificationModal}>
           <View className="flex-1 items-center justify-center bg-black/75 px-4 py-3" {...hookProps('notifications-modal-overlay')}>
-            {selectedNotification ? (
+            {selectedNotification ? selectedNotification.type === 'TEAM_JOIN_REQUEST_CREATED' ? (
+              <TeamJoinRequestNotificationModal
+                activeModality={approvalPlayerActiveModality}
+                applicantGender={selectedApplicantGender}
+                approvalToggles={approvalToggles}
+                availableSquads={compatibleApprovalSquads}
+                committeeActiveModality={approvalCommitteeActiveModality}
+                committeeAvailableSquads={approvalTeamSquads}
+                committeeSportContexts={approvalCommitteeSportContexts}
+                frameCounts={approvalFrameCounts}
+                isApproveDisabled={isApproveDisabled}
+                isSubmitting={isSubmitting}
+                item={selectedNotification}
+                maxHeight={modalMaxHeight}
+                onApprove={() => void handleApproveJoinRequest(selectedNotification)}
+                onClose={handleCloseNotificationModal}
+                onReject={() => void handleRejectJoinRequest(selectedNotification)}
+                onSelectCommitteeModality={handleSelectApprovalCommitteeModality}
+                onSelectFrameType={handleSelectApprovalPlayerFrameType}
+                onSelectModality={handleSelectApprovalPlayerModality}
+                onToggleCommitteeSquad={handleToggleApprovalCommitteeSquad}
+                onToggleRole={handleToggleApprovalRole}
+                renderLeadVisual={() => renderNotificationLeadVisual(selectedNotification, experienceTheme)}
+                sportContexts={approvalPlayerSportContexts}
+                theme={experienceTheme}
+                timestampLabel={formatNotificationModalTimestamp(selectedNotification.createdAt)}
+              />
+            ) : (
               <View
-                className="w-full max-w-[360px] overflow-hidden rounded-[28px] border"
+                className="w-full max-w-[360px] md:max-w-[500px] overflow-hidden rounded-xl border"
                 style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, maxHeight: modalMaxHeight }}
                 {...hookProps('notifications-modal-card')}
               >
@@ -523,7 +765,7 @@ export function NotificationsScreen({
                       <View className="flex-row justify-between">
                         <View className="flex-1 pr-3">
                           <Text
-                            className="font-slab text-[1.3rem] leading-6"
+                            className="font-slab text-[1.3rem] leading-6 uppercase"
                             style={{ color: experienceTheme.accentPrimary }}
                             {...hookProps('notifications-modal-origin-title')}
                           >
@@ -558,103 +800,10 @@ export function NotificationsScreen({
                     {getModalDescription(selectedNotification)}
                   </Text>
 
-                  {selectedNotification.type === 'TEAM_JOIN_REQUEST_CREATED' && selectedNotification.applicantSubtitle ? (
-                    <View className="gap-2" {...hookProps('notifications-modal-join-request-summary')}>
-                      <Text className="text-[0.95rem] leading-6" style={{ color: experienceTheme.textMuted }}>
-                        {selectedNotification.applicantSubtitle}
-                      </Text>
-                    </View>
-                  ) : null}
-
-                  {selectedNotification.type === 'TEAM_JOIN_REQUEST_CREATED' ? (
-                    <View className="gap-3" {...hookProps('notifications-modal-approval-mode-list')}>
-                      <Text className="text-[0.95rem] leading-6" style={{ color: experienceTheme.textMuted }}>
-                        Defina como essa pessoa vai entrar no time.
-                      </Text>
-
-                      <View className="gap-2">
-                        <ApprovalToggleRow
-                          // description="Marca se a pessoa entra para compor o elenco."
-                          hookId="notifications-modal-toggle-player"
-                          label="Jogador"
-                          onValueChange={(value) => handleToggleApprovalRole('player', value)}
-                          theme={experienceTheme}
-                          value={approvalToggles.player}
-                        />
-                        {approvalToggles.player ? (
-                          <ApprovalPlayerSportContextPanel
-                            frameCounts={approvalFrameCounts}
-                            modalities={approvalModalities}
-                            onSelectFrameType={handleSelectApprovalPlayerFrameType}
-                            onSelectModality={handleSelectApprovalPlayerModality}
-                            sportContexts={approvalPlayerSportContexts}
-                            theme={experienceTheme}
-                          />
-                        ) : null}
-                        <ApprovalToggleRow
-                          // description="Marca se a pessoa entra para apoiar a operação do time."
-                          hookId="notifications-modal-toggle-committee"
-                          label="Comissão"
-                          onValueChange={(value) => handleToggleApprovalRole('committee', value)}
-                          theme={experienceTheme}
-                          value={approvalToggles.committee}
-                        />
-                        <ApprovalToggleRow
-                          // description="Marca se a pessoa entra com acesso de gestão."
-                          hookId="notifications-modal-toggle-director"
-                          label="Diretoria"
-                          onValueChange={(value) => handleToggleApprovalRole('director', value)}
-                          theme={experienceTheme}
-                          value={approvalToggles.director}
-                        />
-                        <ApprovalToggleRow
-                          // description="Marca se a pessoa entra como responsável principal."
-                          hookId="notifications-modal-toggle-president"
-                          label="Presidência"
-                          onValueChange={(value) => handleToggleApprovalRole('president', value)}
-                          theme={experienceTheme}
-                          value={approvalToggles.president}
-                        />
-                      </View>
-
-                    </View>
-                  ) : null}
                 </View>
 
                 <View className="gap-3" {...hookProps('notifications-modal-actions')}>
-                  {selectedNotification.type === 'TEAM_JOIN_REQUEST_CREATED' ? (
-                    <View className="flex-row gap-3">
-                      <Pressable
-                        accessibilityRole="button"
-                        className="min-h-[52px] flex-1 flex-row items-center justify-center gap-2 rounded-[18px] px-4"
-                        disabled={!selectedApprovalMode || isSubmitting}
-                        onPress={() => void handleApproveJoinRequest(selectedNotification)}
-                        style={{
-                          backgroundColor: experienceTheme.accentPrimary,
-                          opacity: !selectedApprovalMode || isSubmitting ? 0.4 : 1,
-                        }}
-                        {...hookProps('notifications-modal-button-approve')}
-                      >
-                        <Ionicons name="checkmark" size={20} color={experienceTheme.accentOnPrimary} />
-                        <Text className="text-[1rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
-                          Aprovar
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        className="min-h-[52px] flex-1 flex-row items-center justify-center gap-2 rounded-[18px] border px-4"
-                        disabled={isSubmitting}
-                        onPress={() => void handleRejectJoinRequest(selectedNotification)}
-                        style={{ borderColor: experienceTheme.borderDefault, opacity: isSubmitting ? 0.4 : 1 }}
-                        {...hookProps('notifications-modal-button-dismiss')}
-                      >
-                        <Ionicons name="close" size={20} color={experienceTheme.textMuted} />
-                        <Text className="text-[1rem] font-bold leading-6" style={{ color: experienceTheme.textMuted }}>
-                          Dispensar
-                        </Text>
-                      </Pressable>
-                    </View>
-                  ) : selectedNotification.type === 'SOCIAL_CONNECTION_ATTENTION' ? (
+                  {selectedNotification.type === 'SOCIAL_CONNECTION_ATTENTION' ? (
                     <Pressable
                       accessibilityRole="button"
                       className="min-h-[52px] items-center justify-center rounded-[18px] px-4"
@@ -704,88 +853,17 @@ export function NotificationsScreen({
           </View>
         </Modal>
       </View>
-    </ThemedTextureBackground>
+    </View>
   );
-}
-
-function mapApprovalModeToToggles(mode: ApprovedMembershipMode | null): ApprovalToggles {
-  if (mode === 'PLAYER') {
-    return { committee: false, director: false, player: true, president: false };
-  }
-
-  if (mode === 'COMMITTEE') {
-    return { committee: true, director: false, player: false, president: false };
-  }
-
-  if (mode === 'DIRECTOR') {
-    return { committee: false, director: true, player: false, president: false };
-  }
-
-  if (mode === 'PRESIDENT') {
-    return { committee: false, director: false, player: false, president: true };
-  }
-
-  if (mode === 'PLAYER_COMMITTEE') {
-    return { committee: true, director: false, player: true, president: false };
-  }
-
-  if (mode === 'PLAYER_DIRECTOR') {
-    return { committee: false, director: true, player: true, president: false };
-  }
-
-  if (mode === 'PLAYER_PRESIDENT') {
-    return { committee: false, director: false, player: true, president: true };
-  }
-
-  return EMPTY_APPROVAL_TOGGLES;
-}
-
-function resolveApprovalModeFromToggles(toggles: ApprovalToggles): ApprovedMembershipMode | null {
-  if (toggles.director && toggles.president) {
-    return null;
-  }
-
-  if (toggles.committee && (toggles.director || toggles.president)) {
-    return null;
-  }
-
-  if (toggles.player && toggles.committee) {
-    return 'PLAYER_COMMITTEE';
-  }
-
-  if (toggles.player && toggles.director) {
-    return 'PLAYER_DIRECTOR';
-  }
-
-  if (toggles.player && toggles.president) {
-    return 'PLAYER_PRESIDENT';
-  }
-
-  if (toggles.player) {
-    return 'PLAYER';
-  }
-
-  if (toggles.committee) {
-    return 'COMMITTEE';
-  }
-
-  if (toggles.director) {
-    return 'DIRECTOR';
-  }
-
-  if (toggles.president) {
-    return 'PRESIDENT';
-  }
-
-  return null;
 }
 
 function buildFakeJoinRequestNotification(team: TeamSummary | null): NotificationCardItem {
   return {
     applicantAvatarUrl: null,
+    applicantGender: 'MALE',
     applicantName: 'Bruno Paula',
     applicantRoleLabel: '',
-    applicantSubtitle: 'Ja possui perfil de jogador no app. A funcao final no time sera definida pela gestao.',
+    applicantSubtitle: 'Ja possui perfil de atleta no app. A funcao final no time sera definida pela gestao.',
     approvalModeOptions: [],
     createdAt: new Date().toISOString(),
     id: FAKE_JOIN_REQUEST_ID,
@@ -797,183 +875,6 @@ function buildFakeJoinRequestNotification(team: TeamSummary | null): Notificatio
     teamName: team?.name ?? "Old'Dogs F.C.",
     type: 'TEAM_JOIN_REQUEST_CREATED',
   };
-}
-
-function ApprovalPlayerSportContextPanel({
-  frameCounts,
-  modalities,
-  onSelectFrameType,
-  onSelectModality,
-  sportContexts,
-  theme,
-}: {
-  frameCounts: ModalityFrameCounts;
-  modalities: SportModality[];
-  onSelectFrameType: (modality: SportModality, frameType: ApprovalPlayerFrameType) => void;
-  onSelectModality: (modality: SportModality) => void;
-  sportContexts: Partial<Record<SportModality, ApprovalPlayerSportContext>>;
-  theme: TeamExperienceTheme;
-}) {
-  const visibleModalities = normalizeApprovalModalities(modalities);
-
-  if (!visibleModalities.length) {
-    return null;
-  }
-
-  return (
-    <View {...hookProps('notifications-modal-container-player-sport-context')}>
-      <View className="gap-2 max-w-3xl" {...hookProps('notifications-modal-container-player-modalities')}>
-        <Text className="text-[0.9rem] font-bold leading-5" style={{ color: theme.accentPrimary }} {...hookProps('notifications-modal-text-player-modalities-label')}>
-          Modalidade
-        </Text>
-
-        <View className="flex-row flex-wrap items-start gap-2" {...hookProps('notifications-modal-container-player-modality-options')}>
-          {visibleModalities.map((modality) => {
-            const isSelected = Boolean(sportContexts[modality]);
-            const sportContext = sportContexts[modality];
-            const frameCount = frameCounts[modality] ?? 1;
-
-            return (
-              <View className="min-w-[88px] flex-1 gap-2" key={modality} {...hookProps(`notifications-modal-container-player-modality-${modality.toLowerCase()}`)}>
-                <Pressable
-                  accessibilityRole="button"
-                  className="min-h-[38px] items-center justify-center rounded-full border px-3 py-2"
-                  onPress={() => onSelectModality(modality)}
-                  style={{
-                    backgroundColor: isSelected ? `${theme.accentPrimary}22` : theme.surfaceBase,
-                    borderColor: isSelected ? theme.accentPrimary : theme.borderDefault,
-                  }}
-                  {...hookProps(`notifications-modal-button-player-modality-${modality.toLowerCase()}`)}
-                >
-                  <Text className="text-[0.9rem] font-bold leading-4" style={{ color: isSelected ? theme.accentPrimary : theme.textPrimary }}>
-                    {getModalityLabel(modality)}
-                  </Text>
-                </Pressable>
-
-                {isSelected && sportContext && frameCount > 1 ? (
-                  <View className="gap-2" {...hookProps(`notifications-modal-container-player-${modality.toLowerCase()}-frame-count`)}>
-                    <View className="flex-row" {...hookProps(`notifications-modal-container-player-${modality.toLowerCase()}-frame-options`)}>
-                      {[
-                        { frameType: 'FIRST_FRAME' as const, label: '1' },
-                        { frameType: 'SECOND_FRAME' as const, label: '2' },
-                      ].map((option) => {
-                        const isFrameSelected = sportContext.frameType === option.frameType;
-                        const frameShapeClass =
-                          option.frameType === 'FIRST_FRAME' ? 'rounded-tl-[50px] rounded-bl-[50px]' : 'rounded-tr-[50px] rounded-br-[50px]';
-
-                        return (
-                          <Pressable
-                            accessibilityRole="button"
-                            className={`${frameShapeClass} min-h-[28px] flex-1 items-center justify-center border px-2 py-1`}
-                            key={option.frameType}
-                            onPress={() => onSelectFrameType(modality, option.frameType)}
-                            style={{
-                              backgroundColor: isFrameSelected ? `${theme.accentPrimary}22` : theme.surfaceBase,
-                              borderColor: isFrameSelected ? theme.accentPrimary : theme.borderDefault,
-                            }}
-                            {...hookProps(`notifications-modal-button-player-${modality.toLowerCase()}-${option.frameType.toLowerCase()}`)}
-                          >
-                            <Text className="text-[0.85rem] font-bold leading-4" style={{ color: isFrameSelected ? theme.accentPrimary : theme.textPrimary }}>
-                              {option.label}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-
-                    <Text className="text-center text-[0.68rem] font-bold leading-3" style={{ color: theme.textMuted }} {...hookProps(`notifications-modal-text-player-${modality.toLowerCase()}-frame-label`)}>
-                      Quadro
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-            );
-          })}
-        </View>
-      </View>
-    </View>
-  );
-}
-
-function normalizeApprovalModalities(modalities: SportModality[]) {
-  return Array.from(new Set(modalities));
-}
-
-function ensureApprovalPlayerSportContext(
-  currentContexts: Partial<Record<SportModality, ApprovalPlayerSportContext>>,
-  modality: SportModality,
-  frameCounts: ModalityFrameCounts,
-) {
-  if (currentContexts[modality]) {
-    return currentContexts;
-  }
-
-  return {
-    ...currentContexts,
-    [modality]: {
-      frameType: getDefaultApprovalFrameTypeForModality(modality, frameCounts),
-    },
-  };
-}
-
-function toggleApprovalPlayerSportContext(
-  currentContexts: Partial<Record<SportModality, ApprovalPlayerSportContext>>,
-  modality: SportModality,
-  frameCounts: ModalityFrameCounts,
-) {
-  if (!currentContexts[modality]) {
-    return ensureApprovalPlayerSportContext(currentContexts, modality, frameCounts);
-  }
-
-  const selectedModalities = Object.keys(currentContexts);
-
-  if (selectedModalities.length <= 1) {
-    return currentContexts;
-  }
-
-  const nextContexts = { ...currentContexts };
-  delete nextContexts[modality];
-  return nextContexts;
-}
-
-function getDefaultApprovalFrameTypeForModality(modality: SportModality, frameCounts: ModalityFrameCounts): ApprovalPlayerFrameType {
-  return (frameCounts[modality] ?? 1) > 1 ? 'FIRST_FRAME' : 'UNASSIGNED';
-}
-
-function ApprovalToggleRow({
-  description,
-  hookId,
-  label,
-  onValueChange,
-  theme,
-  value,
-}: {
-  description?: string;
-  hookId: string;
-  label: string;
-  onValueChange: (value: boolean) => void;
-  theme: TeamExperienceTheme;
-  value: boolean;
-}) {
-  return (
-    <View
-      className="flex-row items-center gap-3 rounded-[18px] border px-4 py-3"
-      style={{ backgroundColor: theme.surfaceBase, borderColor: value ? theme.accentPrimary : theme.borderDefault }}
-      {...hookProps(hookId)}
-    >
-      <View className="min-w-0 flex-1 gap-1">
-        <Text className="text-[1rem] font-bold leading-6" style={{ color: theme.textPrimary }}>
-          {label}
-        </Text>
-        {description ? (
-          <Text className="text-[0.9rem] leading-5" style={{ color: theme.textMuted }}>
-            {description}
-          </Text>
-        ) : null}
-      </View>
-      <ThemeToggle activeColor={theme.accentPrimary} inactiveColor={theme.borderDefault} onValueChange={onValueChange} value={value} />
-    </View>
-  );
 }
 
 function getModalDescription(item: NotificationCardItem) {

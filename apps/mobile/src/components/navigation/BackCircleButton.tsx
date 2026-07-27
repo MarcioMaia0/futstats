@@ -15,7 +15,7 @@ export function BackCircleButton({ className, onPress, style, theme }: BackCircl
   return (
     <Pressable
       accessibilityRole="button"
-      className={`h-[42px] w-[42px] items-center justify-center rounded-full ${className ?? ''}`}
+      className={`h-[42px] w-[42px] items-center justify-center rounded-lg ${className ?? ''}`}
       onPress={onPress}
       style={[
         {

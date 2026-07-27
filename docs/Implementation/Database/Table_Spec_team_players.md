@@ -1,12 +1,14 @@
 ---
 title: Table Spec team_players
 status: Draft
-version: 3.0.0
+version: 3.1.0
 owner: Product Architecture
-last_update: 2026-07-10
+last_update: 2026-07-20
 related_documents:
   - Table_Spec_players.md
   - Table_Spec_team_members.md
+  - Table_Spec_team_squad_players.md
+  - Table_Spec_team_squads.md
   - Table_Spec_match_players.md
   - Table_Spec_team_player_frame_defaults.md
   - Table_Spec_user_team_roles.md
@@ -35,6 +37,7 @@ Ela existe para sustentar:
 - timeline do atleta no contexto de times;
 - validação de atleta fixo versus avulso;
 - defaults logísticos por quadro;
+- vínculos com categorias operacionais do time;
 - estatísticas por time.
 
 ## O que `team_players` é
@@ -63,6 +66,7 @@ Nesse arranjo:
 
 - `team_members` diz que a pessoa faz parte do time;
 - `team_players` diz que ela faz parte do elenco esportivo oficial;
+- `team_squad_players` diz em quais categorias operacionais ela atua;
 - `user_team_roles` diz se ela também exerce função interna/gestão.
 
 ## Quando nasce
@@ -316,6 +320,15 @@ Atleta avulso:
 - essa tabela filha pode referenciar `player_id` no contexto do time para pré-configurações de quadro;
 - ela não substitui `team_players`;
 - ela pressupõe existência de vínculo esportivo oficial ou contexto compatível de elenco.
+
+## Relação com `team_squad_players`
+
+- tipo: `1 -> 0..N`
+- chave dependente: `team_squad_players.team_player_id`
+- regra:
+  - um atleta oficial do time pode participar de zero, uma ou mais categorias operacionais;
+  - a participação em Sub-15, Sub-17, feminino ou adulto não cria novo `player`;
+  - a multiplicidade por categoria pertence a `team_squad_players`.
 
 ## Relação com `user_team_roles`
 

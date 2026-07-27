@@ -1,17 +1,47 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useRef, useState } from 'react';
-import { Animated, Image, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 
+import { ContextFilterSelect, type OptionSelectItem } from '../../../components/inputs/ContextFilterSelect';
 import { ThemedTextureBackground } from '../../../components/layout/ThemedTextureBackground';
 import { BackCircleButton } from '../../../components/navigation/BackCircleButton';
 import { TeamExperienceBottomBar } from '../../../components/navigation/TeamExperienceBottomBar';
+import { TeamProfileFeatureCards } from '../components/profile/TeamProfileFeatureCards';
+import { TeamProfileCollapsibleLayout } from '../components/profile/TeamProfileCollapsibleLayout';
+import { TeamProfileHero } from '../components/profile/TeamProfileHero';
+import { TeamProfileQuickActions } from '../components/profile/TeamProfileQuickActions';
+import { TeamProfileSummaryCard } from '../components/profile/TeamProfileSummaryCard';
+import {
+  buildSummaryStats,
+  formatFoundedLabel,
+  getAvailableSummaryFilters,
+  getMatchesForFilter,
+  hookProps,
+  MOCK_TEAM_MATCHES,
+  type SummaryFilterKey,
+} from '../components/profile/teamProfileUtils';
+import {
+  getModalityLabel,
+  SPORT_MODALITIES,
+  TEAM_SQUAD_AGE_CATEGORY_OPTIONS,
+  TEAM_SQUAD_GENDER_CATEGORY_OPTIONS,
+} from '../config/teamOptions';
 import {
   resolveExperienceTheme,
-  type TeamExperienceTheme,
   type TeamExperienceThemeOverrides,
   type UserThemePreferenceKey,
 } from '../../../theme/teamExperienceTheme';
 import type { TeamSummary } from '../services/teamService';
+import {
+  fetchTeamSquads,
+  fetchTeamViewPreference,
+  saveTeamViewPreference,
+  type SportModality,
+  type TeamSquad,
+  type TeamSquadAgeCategory,
+  type TeamSquadGenderCategory,
+  type TeamViewPreference,
+} from '../services/teamService';
 
 type TeamProfileScreenProps = {
   hasUnreadNotifications?: boolean;
@@ -27,69 +57,36 @@ type TeamProfileScreenProps = {
   team: TeamSummary;
 };
 
-const QUICK_ACTIONS = [
-  { icon: 'football-outline', label: 'Criar jogo' },
-  { icon: 'calendar-outline', label: 'Agenda' },
-  { icon: 'people-outline', label: 'Elenco' },
-  { icon: 'megaphone-outline', label: 'Publicar' },
-  { icon: 'ticket-outline', label: 'Evento' },
-] as const;
-
-const FEATURED_PLAYERS = [
-  { number: '7', role: 'Pivo', name: 'Gui Silva' },
-  { number: '10', role: 'Ala', name: 'Dudu' },
-  { number: '1', role: 'Goleiro', name: 'Rato' },
-] as const;
-
-const AGENDA_ITEMS = [
-  { date: '24', month: 'MAI', title: 'Primeiro jogo do time', subtitle: 'Defina rival, local e horário' },
-  { date: '31', month: 'MAI', title: 'Treino aberto', subtitle: 'Organize presenca da base' },
-  { date: '07', month: 'JUN', title: 'Evento social', subtitle: 'A confirmar' },
-] as const;
-
-const SUMMARY_FILTERS = [
-  { key: 'start', label: 'Início' },
-  { key: 'year', label: 'Ano' },
-  { key: 'sixMonths', label: '6 meses' },
-  { key: 'threeMonths', label: '3 meses' },
-  { key: 'month', label: 'Mês' },
-] as const;
-
 const PROFILE_HEADER_AREA_HEIGHT = 66;
+const MODALITY_OPTIONS: SportModality[] = SPORT_MODALITIES;
+const AGE_CATEGORY_OPTIONS = TEAM_SQUAD_AGE_CATEGORY_OPTIONS;
+const GENDER_CATEGORY_OPTIONS = TEAM_SQUAD_GENDER_CATEGORY_OPTIONS;
 
-type SummaryFilterKey = (typeof SUMMARY_FILTERS)[number]['key'];
-type MatchResult = 'V' | 'E' | 'D';
-
-type MockMatch = {
-  date: string;
-  goalsFor: number;
-  goalsAgainst: number;
+type TeamProfileContextSelection = {
+  ageCategory: TeamSquadAgeCategory | null;
+  genderCategory: TeamSquadGenderCategory | null;
+  modality: SportModality | null;
+  squadId: string | null;
 };
-
-const MOCK_TEAM_MATCHES: MockMatch[] = [
-  { date: '2026-07-10', goalsFor: 4, goalsAgainst: 2 },
-  { date: '2026-07-03', goalsFor: 1, goalsAgainst: 1 },
-  { date: '2026-06-28', goalsFor: 3, goalsAgainst: 0 },
-  { date: '2026-06-21', goalsFor: 0, goalsAgainst: 2 },
-  { date: '2026-06-14', goalsFor: 5, goalsAgainst: 3 },
-  { date: '2026-05-31', goalsFor: 2, goalsAgainst: 2 },
-  { date: '2026-05-24', goalsFor: 3, goalsAgainst: 1 },
-  { date: '2026-05-17', goalsFor: 1, goalsAgainst: 0 },
-  { date: '2026-04-26', goalsFor: 2, goalsAgainst: 4 },
-  { date: '2026-04-19', goalsFor: 2, goalsAgainst: 1 },
-  { date: '2026-03-29', goalsFor: 1, goalsAgainst: 1 },
-  { date: '2026-03-15', goalsFor: 0, goalsAgainst: 1 },
-  { date: '2026-02-22', goalsFor: 4, goalsAgainst: 2 },
-  { date: '2026-02-08', goalsFor: 3, goalsAgainst: 3 },
-  { date: '2026-01-18', goalsFor: 2, goalsAgainst: 0 },
-] as const;
-
-function hookProps(id: string) {
-  return {
-    nativeID: id,
-    testID: id,
-  };
-}
+type ContextFilterKey = 'ageCategory' | 'gender' | 'modality';
+type ContextFilterLayout = {
+  height?: number;
+  width: number;
+  x: number;
+  y?: number;
+};
+type OpenContextDropdown = {
+  emptyLabel: string;
+  options: Array<OptionSelectItem<string>>;
+  title: string;
+  value: string | null;
+};
+type TeamProfileFilterCapacity = {
+  canShowAgeCategory: boolean;
+  canShowGender: boolean;
+  canShowModality: boolean;
+  maxVisibleFilters: 0 | 1 | 2 | 3;
+};
 
 export function TeamProfileScreen({
   hasUnreadNotifications = false,
@@ -117,7 +114,16 @@ export function TeamProfileScreen({
   const zoneLabel = team.region_zone?.trim() || 'Zona em definição';
   const foundedLabel = formatFoundedLabel(team);
   const [summaryFilter, setSummaryFilter] = useState<SummaryFilterKey>('start');
-  const scrollY = useRef(new Animated.Value(0)).current;
+  const [teamSquads, setTeamSquads] = useState<TeamSquad[]>([]);
+  const [contextSelection, setContextSelection] = useState<TeamProfileContextSelection>({
+    ageCategory: null,
+    genderCategory: null,
+    modality: null,
+    squadId: null,
+  });
+  const [openContextFilter, setOpenContextFilter] = useState<ContextFilterKey | null>(null);
+  const [openContextFilterLayout, setOpenContextFilterLayout] = useState<ContextFilterLayout | null>(null);
+  const filterTriggerRefs = useRef<Partial<Record<ContextFilterKey, View | null>>>({});
   const experienceAppearance = useMemo(
     () =>
       resolveExperienceTheme({
@@ -135,439 +141,425 @@ export function TeamProfileScreen({
     [summaryFilter],
   );
   const summary = useMemo(() => buildSummaryStats(filteredMatches), [filteredMatches]);
+  const activeTeamSquads = useMemo(() => teamSquads.filter((squad) => squad.status === 'ACTIVE'), [teamSquads]);
+  const visibleContextFilters = useMemo(
+    () => buildTeamProfileContextFilters(activeTeamSquads, contextSelection),
+    [activeTeamSquads, contextSelection],
+  );
+  const contextFilterCapacity = useMemo(
+    () => buildTeamProfileFilterCapacity(activeTeamSquads),
+    [activeTeamSquads],
+  );
+  const openContextDropdown = useMemo<OpenContextDropdown | null>(() => {
+    if (openContextFilter === 'modality') {
+      return {
+        emptyLabel: 'Nenhuma modalidade configurada.',
+        options: getContextDropdownOptions('modality', visibleContextFilters, contextSelection),
+        title: 'Selecionar modalidade',
+        value: contextSelection.modality,
+      };
+    }
 
-  const titleClass = isCompact ? 'font-slab text-[30px] leading-[32px]' : 'font-slab text-[60px] leading-[60px]';
+    if (openContextFilter === 'ageCategory') {
+      return {
+        emptyLabel: 'Nenhuma categoria configurada.',
+        options: getContextDropdownOptions('ageCategory', visibleContextFilters, contextSelection),
+        title: 'Selecionar categoria',
+        value: contextSelection.ageCategory,
+      };
+    }
+
+    if (openContextFilter === 'gender') {
+      return {
+        emptyLabel: 'Nenhum gênero configurado.',
+        options: getContextDropdownOptions('gender', visibleContextFilters, contextSelection),
+        title: 'Selecionar gênero',
+        value: contextSelection.genderCategory,
+      };
+    }
+
+    return null;
+  }, [contextSelection.ageCategory, contextSelection.genderCategory, contextSelection.modality, openContextFilter, visibleContextFilters]);
+
+  const titleClass = isCompact ? 'font-slab text-[40px] uppercase' : 'font-slab text-[60px] leading-[60px] uppercase';
   const locationClass = isCompact ? 'text-base leading-6' : 'text-[20px] leading-7';
-  const sectionTitleClass = isCompact ? 'font-slab text-[24px] leading-7 uppercase' : 'font-slab text-[30px] leading-[34px] uppercase';
-  const clampedScrollY = useMemo(() => Animated.diffClamp(scrollY, 0, PROFILE_HEADER_AREA_HEIGHT), [scrollY]);
-  const headerHeight = clampedScrollY.interpolate({
-    inputRange: [0, PROFILE_HEADER_AREA_HEIGHT],
-    outputRange: [PROFILE_HEADER_AREA_HEIGHT, 0],
-    extrapolate: 'clamp',
-  });
-  const headerOpacity = clampedScrollY.interpolate({
-    inputRange: [0, PROFILE_HEADER_AREA_HEIGHT],
-    outputRange: [1, 0],
-    extrapolate: 'clamp',
-  });
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadTeamContext() {
+      try {
+        const [squads, preference] = await Promise.all([
+          fetchTeamSquads(team.id),
+          fetchTeamViewPreference(team.id),
+        ]);
+
+        if (!isMounted) {
+          return;
+        }
+
+        const activeSquads = squads.filter((squad) => squad.status === 'ACTIVE');
+        setTeamSquads(squads);
+        setContextSelection(resolveTeamProfileContextSelection(activeSquads, preference));
+      } catch {
+        if (isMounted) {
+          setTeamSquads([]);
+          setContextSelection({ ageCategory: null, genderCategory: null, modality: null, squadId: null });
+        }
+      }
+    }
+
+    void loadTeamContext();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [team.id]);
+
+  useEffect(() => {
+    setContextSelection((current) => resolveTeamProfileContextSelection(activeTeamSquads, current));
+  }, [activeTeamSquads]);
+
+  useEffect(() => {
+    if (!openContextFilter || openContextDropdown) {
+      return;
+    }
+
+    setOpenContextFilter(null);
+    setOpenContextFilterLayout(null);
+  }, [openContextDropdown, openContextFilter]);
+
+  async function applyContextSelection(nextSelection: TeamProfileContextSelection) {
+    setContextSelection(nextSelection);
+
+    try {
+      await saveTeamViewPreference(team.id, {
+        selectedGender: nextSelection.genderCategory,
+        selectedModality: nextSelection.modality,
+        selectedSquadId: nextSelection.squadId,
+      });
+    } catch {
+      // Preference persistence should not block the profile view.
+    }
+  }
+
+  function handleChangeContextModality(value: SportModality[]) {
+    const nextSelection = resolveTeamProfileContextSelection(activeTeamSquads, {
+      modality: value[0] ?? null,
+    });
+
+    void applyContextSelection(nextSelection);
+  }
+
+  function handleChangeContextAgeCategory(value: TeamSquadAgeCategory[]) {
+    const nextSelection = resolveTeamProfileContextSelection(activeTeamSquads, {
+      ageCategory: value[0] ?? null,
+      modality: contextSelection.modality,
+    });
+
+    void applyContextSelection(nextSelection);
+  }
+
+  function handleChangeContextGender(value: TeamSquadGenderCategory[]) {
+    const nextSelection = resolveTeamProfileContextSelection(activeTeamSquads, {
+      ageCategory: contextSelection.ageCategory,
+      genderCategory: value[0] ?? null,
+      modality: contextSelection.modality,
+    });
+
+    void applyContextSelection(nextSelection);
+  }
+
+  function handleOpenContextFilter(filter: ContextFilterKey) {
+    if (openContextFilter === filter) {
+      setOpenContextFilter(null);
+      setOpenContextFilterLayout(null);
+      return;
+    }
+
+    if (!getContextDropdownOptions(filter, visibleContextFilters, contextSelection).length) {
+      setOpenContextFilter(null);
+      setOpenContextFilterLayout(null);
+      return;
+    }
+
+    const triggerRef = filterTriggerRefs.current[filter];
+    if (!triggerRef) {
+      setOpenContextFilter(filter);
+      setOpenContextFilterLayout(null);
+      return;
+    }
+
+    triggerRef.measureInWindow((x, y, layoutWidth, layoutHeight) => {
+      setOpenContextFilter(filter);
+      setOpenContextFilterLayout({
+        height: layoutHeight,
+        width: layoutWidth,
+        x,
+        y,
+      });
+    });
+  }
+
+  function handleSelectOpenContextOption(value: string) {
+    if (openContextFilter === 'modality') {
+      handleChangeContextModality([value as SportModality]);
+    }
+
+    if (openContextFilter === 'ageCategory') {
+      handleChangeContextAgeCategory([value as TeamSquadAgeCategory]);
+    }
+
+    if (openContextFilter === 'gender') {
+      handleChangeContextGender([value as TeamSquadGenderCategory]);
+    }
+
+    setOpenContextFilter(null);
+    setOpenContextFilterLayout(null);
+  }
 
   return (
-    <ThemedTextureBackground baseColor={experienceTheme.surfaceBase} mode={experienceAppearance.mode}>
+    <View className="flex-1" style={{ backgroundColor: experienceTheme.surfaceBase }}>
       <View className="flex-1 bg-transparent" {...hookProps('team-profile-container-main')}>
-        <Animated.View
-          className="overflow-hidden bg-black/50"
-          style={{ height: headerHeight, opacity: headerOpacity }}
-          {...hookProps('team-profile-container-collapsible-header')}
-        >
+        <TeamProfileCollapsibleLayout
+          headerHeight={PROFILE_HEADER_AREA_HEIGHT}
+          renderHeader={() => (
+            <View
+              className="h-[66px] overflow-hidden bg-black/50"
+              {...hookProps('team-profile-container-collapsible-header')}
+            >
           <View className="w-full flex-row items-center justify-between px-5 pt-3" {...hookProps('team-profile-container-header')}>
-            <BackCircleButton onPress={onBack} {...hookProps('team-profile-button-back')} />
+            <BackCircleButton
+              onPress={onBack}
+              theme={experienceTheme}
+              {...hookProps('team-profile-button-back')}
+            />
+            <View
+              className="min-w-0 flex-1 items-center px-3"
+              {...hookProps('team-profile-container-modality-category-gender-filters')}
+            >
+              {visibleContextFilters.hasAnyFilter ? (
+                <View
+                  className={`min-w-0 flex-row items-center justify-center gap-2 ${getContextFilterContainerClass(contextFilterCapacity.maxVisibleFilters)}`}
+                  {...hookProps('team-profile-container-context-filter-slots')}
+                >
+                  {contextFilterCapacity.canShowModality ? (
+                    <View
+                      className={`min-w-0 flex-1 ${visibleContextFilters.shouldShowModality ? '' : 'opacity-0'}`}
+                      pointerEvents={visibleContextFilters.shouldShowModality ? 'auto' : 'none'}
+                      ref={(node) => {
+                        filterTriggerRefs.current.modality = node;
+                      }}
+                    >
+                      <ContextFilterSelect
+                        emptyLabel="Nenhuma modalidade configurada."
+                        isOpen={openContextFilter === 'modality'}
+                        modalTitle="Selecionar modalidade"
+                        onOpen={() => handleOpenContextFilter('modality')}
+                        options={visibleContextFilters.modalityOptions}
+                        placeholder="Modalidade"
+                        theme={experienceTheme}
+                        value={contextSelection.modality}
+                        {...hookProps('team-profile-select-context-modality')}
+                      />
+                    </View>
+                  ) : null}
+
+                  {contextFilterCapacity.canShowAgeCategory ? (
+                    <View
+                      className={`min-w-0 flex-1 ${visibleContextFilters.shouldShowAgeCategory ? '' : 'opacity-0'}`}
+                      pointerEvents={visibleContextFilters.shouldShowAgeCategory ? 'auto' : 'none'}
+                      ref={(node) => {
+                        filterTriggerRefs.current.ageCategory = node;
+                      }}
+                    >
+                      <ContextFilterSelect
+                        emptyLabel="Nenhuma categoria configurada."
+                        isOpen={openContextFilter === 'ageCategory'}
+                        modalTitle="Selecionar categoria"
+                        onOpen={() => handleOpenContextFilter('ageCategory')}
+                        options={visibleContextFilters.ageCategoryOptions}
+                        placeholder="Categoria"
+                        theme={experienceTheme}
+                        value={contextSelection.ageCategory}
+                        {...hookProps('team-profile-select-context-age-category')}
+                      />
+                    </View>
+                  ) : null}
+
+                  {contextFilterCapacity.canShowGender ? (
+                    <View
+                      className={`min-w-0 flex-1 ${visibleContextFilters.shouldShowGender ? '' : 'opacity-0'}`}
+                      pointerEvents={visibleContextFilters.shouldShowGender ? 'auto' : 'none'}
+                      ref={(node) => {
+                        filterTriggerRefs.current.gender = node;
+                      }}
+                    >
+                      <ContextFilterSelect
+                        emptyLabel="Nenhum gênero configurado."
+                        isOpen={openContextFilter === 'gender'}
+                        modalTitle="Selecionar gênero"
+                        onOpen={() => handleOpenContextFilter('gender')}
+                        options={visibleContextFilters.genderOptions}
+                        placeholder="Gênero"
+                        theme={experienceTheme}
+                        value={contextSelection.genderCategory}
+                        {...hookProps('team-profile-select-context-gender')}
+                      />
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
             <View className="flex-row items-center gap-2" {...hookProps('team-profile-container-header-actions')}>
-              <Pressable
+              {/*<Pressable
                 accessibilityRole="button"
-                className="min-h-[42px] w-[42px] flex justify-center items-center rounded-full bg-black/80"
+                className="min-h-[42px] w-[42px] flex items-center justify-center rounded-full"
+                style={{
+                  backgroundColor: experienceTheme.surfaceCard ?? 'rgba(0, 0, 0, 0.8)',
+                }}
                 {...hookProps('team-profile-button-share')}
               >
-                <Ionicons color={experienceTheme.textPrimary} name="share-social-outline" size={isCompact ? 18 : 20} />
-              </Pressable>
+                <Ionicons color={experienceTheme.accentPrimary} name="share-social-outline" size={isCompact ? 18 : 20} />
+              </Pressable>*/}
               <Pressable
                 accessibilityRole="button"
-                className="h-[42px] w-[42px] items-center justify-center rounded-full bg-black/80"
+                className="min-h-[42px] w-[42px] flex items-center justify-center rounded-lg"
+                style={{
+                  backgroundColor: experienceTheme.surfaceCard ?? 'rgba(0, 0, 0, 0.8)',
+                }}
                 onPress={onOpenSettings}
                 {...hookProps('team-profile-button-settings')}
               >
-                <Ionicons color={experienceTheme.textPrimary} name="settings-outline" size={isCompact ? 18 : 20} />
+                <Ionicons color={experienceTheme.accentPrimary} name="settings-outline" size={isCompact ? 18 : 20} />
               </Pressable>
             </View>
           </View>
-        </Animated.View>
-
-        <View className="bg-black/50" {...hookProps('team-profile-container-fixed-quick-actions')}>
-          <TeamProfileQuickActions
-            experienceTheme={experienceTheme}
-            isCompact={isCompact}
-            onOpenRoster={onOpenRoster}
-          />
-          <View
-            className="h-px w-full"
-            style={{ backgroundColor: experienceTheme.borderDefault }}
-            {...hookProps('team-profile-divider-quick-actions')}
-          />
-        </View>
-
-        <ScrollView
-          className="flex-1"
-          contentContainerClassName="pb-[110px]"
-          onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: false })}
-          scrollEventThrottle={16}
-          showsVerticalScrollIndicator={false}
-          {...hookProps('team-profile-container-scroll')}
+            </View>
+          )}
+          renderTabBar={() => (
+            <View className="bg-black/50" {...hookProps('team-profile-container-fixed-quick-actions')}>
+              <TeamProfileQuickActions experienceTheme={experienceTheme} isCompact={isCompact} onOpenRoster={onOpenRoster} />
+              <View
+                className="h-px w-full mt-2"
+                style={{ backgroundColor: experienceTheme.borderDefault }}
+                {...hookProps('team-profile-divider-quick-actions')}
+              />
+            </View>
+          )}
+          scrollProps={{
+            contentContainerStyle: { paddingBottom: 110 },
+            showsVerticalScrollIndicator: false,
+            ...hookProps('team-profile-container-scroll'),
+          }}
+          tabBarHeight={60}
         >
+
           <View className="w-full self-center gap-4" {...hookProps('team-profile-container-shell')}>
-          <View className="w-full bg-black/50" {...hookProps('team-profile-container-top-section')}>
-            <View className="w-full self-center" {...hookProps('team-profile-container-top-section-inner')}>
-              <View className="gap-2" {...hookProps('team-profile-container-hero-cluster')}>
-                <View
-                  className={isCompact ? 'flex-row items-start gap-3 px-5 pb-4 pt-2' : 'flex-row items-start gap-4 px-5 pb-4 pt-2'}
-                  {...hookProps('team-profile-container-hero')}
-                >
-                  <View
-                    className="justify-start"
-                    style={{ marginRight: 12, width: crestSize }}
-                    {...hookProps('team-profile-container-crest-column')}
-                  >
-                    <View
-                      className="items-center justify-center overflow-hidden rounded-full"
-                      style={{ backgroundColor: experienceTheme.surfaceCard, height: crestSize, width: crestSize }}
-                      {...hookProps('team-profile-container-crest-shell')}
-                    >
-                      {crestUri ? (
-                        <Image
-                          resizeMode="contain"
-                          source={{ uri: crestUri }}
-                          style={{ height: '100%', width: '100%' }}
-                          {...hookProps('team-profile-image-crest')}
-                        />
-                      ) : (
-                        <View className="flex-1 items-center justify-center" {...hookProps('team-profile-container-crest-fallback')}>
-                          <Ionicons color={experienceTheme.accentPrimary} name="shield-outline" size={isCompact ? 72 : 88} />
-                        </View>
-                      )}
-                    </View>
-                  </View>
+            <TeamProfileHero
+              cityStateLabel={cityStateLabel}
+              crestSize={crestSize}
+              crestUri={crestUri}
+              experienceTheme={experienceTheme}
+              foundedLabel={foundedLabel}
+              isCompact={isCompact}
+              locationClass={locationClass}
+              team={team}
+              titleClass={titleClass}
+              zoneLabel={zoneLabel}
+            />
 
-                  <View className="flex-1 gap-3 pb-1" {...hookProps('team-profile-container-identity')}>
-                    <Text
-                      numberOfLines={2}
-                      className={titleClass}
-                      style={{ color: experienceTheme.accentPrimary }}
-                      {...hookProps('team-profile-text-team-name')}
-                    >
-                      {team.name}
-                    </Text>
-
-                    <View className="flex-row flex-wrap items-center gap-x-2" {...hookProps('team-profile-container-location')}>
-                      <Ionicons color={experienceTheme.textPrimary} name="location-outline" size={isCompact ? 14 : 16} />
-                      <Text className={locationClass} style={{ color: experienceTheme.textPrimary }}>
-                        {cityStateLabel || 'Localidade em definição'}
-                      </Text>
-                      <Text className={locationClass} style={{ color: experienceTheme.textMuted }}>
-                        •
-                      </Text>
-                      <Text className={locationClass} style={{ color: experienceTheme.textPrimary }}>
-                        {zoneLabel}
-                      </Text>
-                    </View>
-
-                    {foundedLabel ? (
-                      <View className="flex-row flex-wrap gap-[10px]" {...hookProps('team-profile-container-meta-pills')}>
-                        <View className="flex-row items-center gap-2" {...hookProps('team-profile-badge-founded')}>
-                          <Ionicons color={experienceTheme.textMuted} name="trophy-outline" size={12} />
-                          <Text className="text-[13px] font-normal leading-[18px]" style={{ color: experienceTheme.textMuted }}>
-                            {foundedLabel}
-                          </Text>
-                        </View>
-                      </View>
-                    ) : null}
-                  </View>
-                </View>
-              </View>
-            </View>
-          </View>
-
-          <View
-            className="w-full self-center gap-4"
-            style={{ maxWidth: shellWidth, paddingHorizontal: pageHorizontalPadding }}
-            {...hookProps('team-profile-container-content')}
-          >
             <View
-              className={isCompact ? 'gap-3 rounded-3xl px-3 py-[18px]' : 'gap-3 rounded-3xl px-4 py-[18px]'}
-              style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }}
-              {...hookProps('team-profile-card-summary')}
+              className="w-full self-center gap-4"
+              style={{ maxWidth: shellWidth, paddingHorizontal: pageHorizontalPadding }}
+              {...hookProps('team-profile-container-content')}
             >
-              <View className="flex-row flex-wrap gap-2" {...hookProps('team-profile-container-summary-filters')}>
-                {SUMMARY_FILTERS.map((filter) => {
-                  const enabled = availableFilters[filter.key];
-                  const active = summaryFilter === filter.key;
-
-                  return (
-                    <Pressable
-                      accessibilityRole="button"
-                      className={['min-h-8 items-center justify-center rounded-full px-3 py-[6px]', !enabled ? 'opacity-30' : ''].join(' ')}
-                      disabled={!enabled}
-                      key={filter.key}
-                      onPress={() => {
-                        if (enabled) {
-                          setSummaryFilter(filter.key);
-                        }
-                      }}
-                      style={{
-                        backgroundColor: active ? experienceTheme.accentPrimary : 'transparent',
-                        borderColor: active ? experienceTheme.accentPrimary : experienceTheme.borderDefault,
-                        borderWidth: 1,
-                      }}
-                      {...hookProps(`team-profile-filter-${filter.key}`)}
-                    >
-                      <Text className="text-[12px] font-bold leading-4" style={{ color: active ? experienceTheme.accentOnPrimary : experienceTheme.textPrimary }}>
-                        {filter.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              {shouldBreakSummaryRows ? (
-                <>
-                  <View className="w-full flex-row justify-between gap-[5px]" {...hookProps('team-profile-container-summary-top-row')}>
-                    <SummaryMetric compact label="Vitórias" theme={experienceTheme} value={summary.wins} {...hookProps('team-profile-metric-wins')} />
-                    <SummaryMetric compact label="Derrotas" theme={experienceTheme} value={summary.losses} {...hookProps('team-profile-metric-losses')} />
-                    <SummaryMetric compact label="Empates" theme={experienceTheme} value={summary.draws} {...hookProps('team-profile-metric-draws')} />
-                    <SummaryMetric compact label="Gols feitos" theme={experienceTheme} value={summary.goalsFor} {...hookProps('team-profile-metric-goals-for')} />
-                    <SummaryMetric compact label="Gols sofridos" theme={experienceTheme} value={summary.goalsAgainst} {...hookProps('team-profile-metric-goals-against')} />
-                  </View>
-
-                  <View className="w-full flex-row justify-between gap-4" {...hookProps('team-profile-container-summary-bottom-row')}>
-                    <View className="min-w-0 flex-1 gap-[10px]" {...hookProps('team-profile-container-summary-history')}>
-                      <Text className="w-full overflow-hidden text-[11px] uppercase leading-[14px]" style={{ color: experienceTheme.textMuted }}>
-                        Histórico dos últimos jogos
-                      </Text>
-                      <View className="flex-row gap-[6px]" {...hookProps('team-profile-container-summary-results')}>
-                        {summary.lastResults.length ? (
-                          summary.lastResults.slice(0, 5).map((item, index) => <ResultBadge item={item} key={`${item.label}-${item.tone}-${index}`} />)
-                        ) : (
-                          <Text className="text-[11px] leading-[14px]" style={{ color: experienceTheme.textPrimary }}>
-                            Sem jogos no filtro
-                          </Text>
-                        )}
-                      </View>
-                    </View>
-
-                    <View className="min-w-0 w-[34%] gap-2" {...hookProps('team-profile-container-summary-performance')}>
-                      <Text className="w-full overflow-hidden text-[11px] uppercase leading-[14px]" style={{ color: experienceTheme.textMuted }}>
-                        Aproveitamento %
-                      </Text>
-                      <Text className={isCompact ? 'self-start font-slab text-[24px] leading-[26px]' : 'self-start font-slab text-[28px] leading-[30px]'} style={{ color: experienceTheme.accentPrimary }}>
-                        {summary.performanceLabel}
-                      </Text>
-                    </View>
-                  </View>
-                </>
-              ) : (
-                <View className="w-full flex-row justify-between gap-3" {...hookProps('team-profile-container-summary-desktop-row')}>
-                  <SummaryMetric desktop label="Vitórias" theme={experienceTheme} value={summary.wins} {...hookProps('team-profile-metric-wins')} />
-                  <SummaryMetric desktop label="Derrotas" theme={experienceTheme} value={summary.losses} {...hookProps('team-profile-metric-losses')} />
-                  <SummaryMetric desktop label="Empates" theme={experienceTheme} value={summary.draws} {...hookProps('team-profile-metric-draws')} />
-                  <SummaryMetric desktop label="Gols feitos" theme={experienceTheme} value={summary.goalsFor} {...hookProps('team-profile-metric-goals-for')} />
-                  <SummaryMetric desktop label="Gols sofridos" theme={experienceTheme} value={summary.goalsAgainst} {...hookProps('team-profile-metric-goals-against')} />
-
-                  <View className="min-w-0 max-w-[180px] flex-1 gap-[10px]" {...hookProps('team-profile-container-summary-history')}>
-                    <Text className="w-full overflow-hidden text-[11px] uppercase leading-[14px]" style={{ color: experienceTheme.textMuted }}>
-                      Histórico dos últimos jogos
-                    </Text>
-                    <View className="flex-row gap-[6px]" {...hookProps('team-profile-container-summary-results')}>
-                      {summary.lastResults.length ? (
-                        summary.lastResults.slice(0, 5).map((item, index) => <ResultBadge item={item} key={`${item.label}-${item.tone}-${index}`} />)
-                      ) : (
-                        <Text className="text-[11px] leading-[14px]" style={{ color: experienceTheme.textPrimary }}>
-                          Sem jogos no filtro
-                        </Text>
-                      )}
-                    </View>
-                  </View>
-
-                  <View className="min-w-[84px] max-w-[110px] gap-2" {...hookProps('team-profile-container-summary-performance')}>
-                    <Text className="w-full overflow-hidden text-[11px] uppercase leading-[14px]" style={{ color: experienceTheme.textMuted }}>
-                      Aproveitamento %
-                    </Text>
-                    <Text className="self-start font-slab text-[28px] leading-[30px]" style={{ color: experienceTheme.accentPrimary }}>
-                      {summary.performanceLabel}
-                    </Text>
-                  </View>
-                </View>
-              )}
-            </View>
-
-            <View className="flex-row flex-wrap gap-4" {...hookProps('team-profile-container-cards-grid')}>
-              <FeatureCard
-                actionLabel="Ver detalhes"
-                actionStyle="primary"
-                contentCardWidth={contentCardWidth}
+              <TeamProfileSummaryCard
+                availableFilters={availableFilters}
                 experienceTheme={experienceTheme}
                 isCompact={isCompact}
-                title="Próximo jogo"
-                titleIcon="trophy-outline"
-                {...hookProps('team-profile-card-next-match')}
-              >
-                {/*<Ionicons color={experienceTheme.textPrimary} name="share-social-outline" size={isCompact ? 18 : 20} />*/}
-                <View className="flex-row items-center justify-between">
-                  <Text className="text-[11px] uppercase leading-[14px]" style={{ color: experienceTheme.textMuted }}>
-                    Primeiro desafio
-                  </Text>
-                  <Text className="text-[13px] font-bold leading-[18px]" style={{ color: experienceTheme.accentPrimary }}>
-                    A definir
-                  </Text>
-                </View>
-                <View className="flex-row items-center justify-between">
-                  <View
-                    className={isCompact ? 'h-[74px] w-[74px] items-center justify-center rounded-[20px]' : 'h-[102px] w-[102px] items-center justify-center rounded-[20px]'}
-                    style={{ backgroundColor: experienceTheme.surfaceBase }}
-                  >
-                    {crestUri ? (
-                      <Image resizeMode="contain" source={{ uri: crestUri }} style={{ height: '100%', width: '100%' }} />
-                    ) : (
-                      <Ionicons color={experienceTheme.accentPrimary} name="shield-outline" size={isCompact ? 34 : 42} />
-                    )}
-                  </View>
-                  <Text className={isCompact ? 'font-slab text-[28px] leading-[30px]' : 'font-slab text-[38px] leading-10'} style={{ color: experienceTheme.textPrimary }}>
-                    X
-                  </Text>
-                  <View
-                    className={isCompact ? 'h-[74px] w-[74px] items-center justify-center rounded-[20px]' : 'h-[102px] w-[102px] items-center justify-center rounded-[20px]'}
-                    style={{ backgroundColor: experienceTheme.surfaceBase }}
-                  >
-                    <Ionicons color={experienceTheme.textMuted} name="shield-outline" size={isCompact ? 34 : 42} />
-                  </View>
-                </View>
-                <View className="gap-2">
-                  <Text className="text-[13px] leading-[18px]" style={{ color: experienceTheme.textPrimary }}>
-                    Defina adversário, data e local para abrir a agenda do time.
-                  </Text>
-                </View>
-              </FeatureCard>
+                onSummaryFilterChange={setSummaryFilter}
+                shouldBreakSummaryRows={shouldBreakSummaryRows}
+                summary={summary}
+                summaryFilter={summaryFilter}
+              />
+              <TeamProfileFeatureCards
+                contentCardWidth={contentCardWidth}
+                crestUri={crestUri}
+                experienceTheme={experienceTheme}
+                isCompact={isCompact}
+                teamName={team.name}
+              />
+            </View>
+          </View>
+        </TeamProfileCollapsibleLayout>
 
-              <FeatureCard contentCardWidth={contentCardWidth} experienceTheme={experienceTheme} isCompact={isCompact} title="Última publicação" titleIcon="megaphone-outline" {...hookProps('team-profile-card-latest-post')}>
-                <View className="flex-row items-center gap-[10px]">
-                  <View className="h-[30px] w-[30px] items-center justify-center overflow-hidden rounded-full" style={{ borderColor: experienceTheme.accentPrimary, borderWidth: 1 }}>
-                    {crestUri ? (
-                      <Image resizeMode="contain" source={{ uri: crestUri }} style={{ height: '100%', width: '100%' }} />
-                    ) : (
-                      <Ionicons color={experienceTheme.accentPrimary} name="shield-outline" size={16} />
-                    )}
-                  </View>
-                  <View className="flex-1">
-                    <Text className="text-base font-bold leading-6" style={{ color: experienceTheme.textPrimary }}>
-                      {team.name}
-                    </Text>
-                    <Text className="text-[11px] leading-[14px]" style={{ color: experienceTheme.textMuted }}>
-                      Agora mesmo
-                    </Text>
-                  </View>
-                  <Ionicons color={experienceTheme.textMuted} name="ellipsis-vertical" size={14} />
-                </View>
-                <View className="h-[118px] overflow-hidden rounded-[18px]" style={{ backgroundColor: experienceTheme.surfaceBase }} />
-                <Text className="text-[13px] leading-[18px]" style={{ color: experienceTheme.textPrimary }}>
-                  Sua primeira publicação do time aparece aqui. Use esse espaço para resultados, avisos e resenha.
-                </Text>
-                <View className="flex-row items-center justify-between">
-                  <View className="flex-row items-center gap-[6px]">
-                    <Ionicons color={experienceTheme.accentPrimary} name="heart-outline" size={16} />
-                    <Text className="text-[13px] leading-[18px]" style={{ color: experienceTheme.textPrimary }}>
-                      0
-                    </Text>
-                  </View>
-                  <View className="flex-row items-center gap-[6px]">
-                    <Ionicons color={experienceTheme.textPrimary} name="chatbubble-outline" size={16} />
-                    <Text className="text-[13px] leading-[18px]" style={{ color: experienceTheme.textPrimary }}>
-                      0
-                    </Text>
-                  </View>
-                  <Text className="text-[11px] leading-[14px]" style={{ color: experienceTheme.textMuted }}>
-                    Ver todos
-                  </Text>
-                </View>
-              </FeatureCard>
-
-              <FeatureCard contentCardWidth={contentCardWidth} experienceTheme={experienceTheme} isCompact={isCompact} title="Elenco em destaque" titleIcon="person-add-outline" {...hookProps('team-profile-card-featured-players')}>
-                <View className="flex-row items-center justify-end">
-                  {/*<Text className="text-[11px] leading-[14px]" style={{ color: experienceTheme.textMuted }}>
-                    Ver todos
-                  </Text>*/}
-                </View>
-                <View className="gap-3">
-                  {FEATURED_PLAYERS.map((player, index) => (
-                    <View
-                      className={index === FEATURED_PLAYERS.length - 1 ? 'flex-row items-center gap-3 pb-0' : 'flex-row items-center gap-3 pb-3'}
-                      key={player.name}
-                      style={index === FEATURED_PLAYERS.length - 1 ? undefined : { borderBottomColor: experienceTheme.borderDefault, borderBottomWidth: 1 }}
-                    >
-                      <View className="h-[52px] w-[52px] items-center justify-center rounded-full" style={{ backgroundColor: experienceTheme.surfaceBase, borderColor: experienceTheme.accentPrimary, borderWidth: 1 }}>
-                        <Ionicons color={experienceTheme.accentPrimary} name="person-outline" size={18} />
-                      </View>
-                      <View className="flex-1 gap-[2px]">
-                        <Text className="text-[20px] font-bold leading-7" style={{ color: experienceTheme.textPrimary }}>
-                          <Text className="font-slab" style={{ color: experienceTheme.accentPrimary }}>
-                            {player.number}{' '}
+        {openContextFilter && openContextDropdown && openContextFilterLayout ? (
+          <View
+            className="absolute inset-x-0 top-0 z-50"
+            pointerEvents="box-none"
+            {...hookProps('team-profile-container-context-filter-dropdown-layer')}
+          >
+            <Pressable
+              accessibilityRole="button"
+              className="absolute inset-0 h-[999px]"
+              onPress={() => {
+                setOpenContextFilter(null);
+                setOpenContextFilterLayout(null);
+              }}
+              {...hookProps('team-profile-button-close-context-filter-dropdown')}
+            />
+            <View
+              className="absolute max-h-[220px] overflow-hidden rounded-xl border"
+              style={{
+                ...buildContextDropdownFrame(width, openContextFilterLayout),
+                backgroundColor: experienceTheme.surfaceCard,
+                borderColor: experienceTheme.borderDefault,
+              }}
+              {...hookProps(`team-profile-dropdown-context-${openContextFilter}`)}
+            >
+              <ScrollView showsVerticalScrollIndicator={false}>
+                {openContextDropdown.options.length ? (
+                  <View>
+                    {openContextDropdown.options.map((option, index) => (
+                      <View key={option.value}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityState={{ disabled: option.disabled, selected: option.value === openContextDropdown.value }}
+                          className="min-h-[42px] justify-center px-4 py-2"
+                          disabled={option.disabled}
+                          onPress={() => handleSelectOpenContextOption(option.value)}
+                          style={{
+                            backgroundColor: experienceTheme.surfaceCard,
+                            opacity: option.disabled ? 0.5 : 1,
+                          }}
+                        >
+                          <Text
+                            className="text-center text-[20px] leading-6"
+                            ellipsizeMode="tail"
+                            numberOfLines={1}
+                            style={{ color: experienceTheme.accentPrimary }}
+                          >
+                            {option.label}
                           </Text>
-                          {player.name}
-                        </Text>
-                        <Text className="text-[13px] leading-[18px]" style={{ color: experienceTheme.textMuted }}>
-                          {player.role}
-                        </Text>
-                      </View>
-                      <View className="h-[42px] w-[42px] items-center justify-center rounded-[16px]" style={{ borderColor: experienceTheme.borderDefault, borderWidth: 1 }}>
-                        <Ionicons
-                          color={experienceTheme.accentPrimary}
-                          name={index === 0 ? 'trophy-outline' : index === 1 ? 'ribbon-outline' : 'hand-left-outline'}
-                          size={16}
-                        />
-                      </View>
-                    </View>
-                  ))}
-                </View>
-                <View className="flex-row items-center justify-between">
-                  <View className="flex-row items-center">
-                    {[0, 1, 2, 3, 4].map((item) => (
-                      <View className="-mr-2 h-7 w-7 items-center justify-center rounded-full" key={item} style={{ backgroundColor: experienceTheme.surfaceBase, borderColor: experienceTheme.accentPrimary, borderWidth: 1 }}>
-                        <Ionicons color={experienceTheme.accentPrimary} name="person-outline" size={10} />
+                        </Pressable>
+                        {index < openContextDropdown.options.length - 1 ? (
+                          <View className="mx-4 h-px" style={{ backgroundColor: experienceTheme.borderDefault }} />
+                        ) : null}
                       </View>
                     ))}
                   </View>
-                  <View className="h-[30px] w-[30px] items-center justify-center rounded-full" style={{ backgroundColor: experienceTheme.surfaceBase }}>
-                    <Text className="text-[11px] leading-[14px]" style={{ color: experienceTheme.textPrimary }}>
-                      +5
+                ) : (
+                  <View className="min-h-[72px] items-center justify-center px-3">
+                    <Text className="text-center text-[13px] leading-5" style={{ color: experienceTheme.textMuted }}>
+                      {openContextDropdown.emptyLabel}
                     </Text>
                   </View>
-                </View>
-              </FeatureCard>
-
-              <FeatureCard contentCardWidth={contentCardWidth} experienceTheme={experienceTheme} isCompact={isCompact} title="Agenda" titleIcon="calendar-outline" {...hookProps('team-profile-card-agenda')}>
-                
-                <View className="gap-3">
-                  {AGENDA_ITEMS.map((item, index) => (
-                    <View
-                      className={index === AGENDA_ITEMS.length - 1 ? 'flex-row items-center gap-3 pb-0' : 'flex-row items-center gap-3 pb-3'}
-                      key={`${item.month}-${item.date}`}
-                      style={index === AGENDA_ITEMS.length - 1 ? undefined : { borderBottomColor: experienceTheme.borderDefault, borderBottomWidth: 1 }}
-                    >
-                      <View className="h-16 w-[54px] items-center justify-center rounded-2xl" style={{ backgroundColor: experienceTheme.surfaceBase }}>
-                        <Text className="text-[11px] leading-[14px]" style={{ color: experienceTheme.textMuted }}>
-                          {item.month}
-                        </Text>
-                        <Text className="font-slab text-[30px] leading-[34px]" style={{ color: experienceTheme.textPrimary }}>
-                          {item.date}
-                        </Text>
-                      </View>
-                      <View className="flex-1 gap-1">
-                        <Text className="text-base font-bold leading-6" style={{ color: experienceTheme.textPrimary }}>
-                          {item.title}
-                        </Text>
-                        <Text className="text-[13px] leading-[18px]" style={{ color: experienceTheme.textMuted }}>
-                          {item.subtitle}
-                        </Text>
-                      </View>
-                      <View className="h-[10px] w-[10px] rounded-full" style={{ backgroundColor: index === 0 ? experienceTheme.accentPrimary : experienceTheme.textMuted }} />
-                    </View>
-                  ))}
-                </View>
-                <View className="flex-row items-center justify-end">
-                  <Text className="text-[11px] leading-[14px]" style={{ color: experienceTheme.textMuted }}>
-                    Ver agenda
-                  </Text>
-                </View>
-              </FeatureCard>
+                )}
+              </ScrollView>
             </View>
           </View>
-          </View>
-        </ScrollView>
+        ) : null}
 
         <TeamExperienceBottomBar
           activeKey={null}
@@ -579,252 +571,204 @@ export function TeamProfileScreen({
           theme={experienceTheme}
         />
       </View>
-    </ThemedTextureBackground>
-  );
-}
-
-function FeatureCard({
-  actionLabel,
-  actionStyle,
-  children,
-  contentCardWidth,
-  experienceTheme,
-  isCompact,
-  title,
-  titleIcon,
-  ...props
-}: {
-  actionLabel?: string;
-  actionStyle?: 'primary';
-  children: React.ReactNode;
-  contentCardWidth: number | '100%';
-  experienceTheme: TeamExperienceTheme;
-  isCompact: boolean;
-  title: string;
-  titleIcon?: React.ComponentProps<typeof Ionicons>['name'];
-  nativeID?: string;
-  testID?: string;
-}) {
-  return (
-    <View
-      className={isCompact ? 'min-h-[252px] gap-[14px] rounded-3xl p-[14px]' : 'min-h-[286px] gap-[14px] rounded-3xl p-[18px]'}
-      style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1, width: contentCardWidth }}
-      {...props}
-    >
-      <View className="min-w-0 flex-row items-start gap-2 ">
-        {titleIcon ? <Ionicons color={experienceTheme.accentPrimary} name={titleIcon} size={isCompact ? 22 : 26} style={{ marginTop: isCompact ? 2 : 4 }} /> : null}
-        <Text className={isCompact ? 'min-w-0 flex-1 flex-wrap font-slab text-[24px]  uppercase' : 'min-w-0 flex-1 flex-wrap font-slab text-[30px] leading-[34px] uppercase'} style={{ color: experienceTheme.accentPrimary }}>
-          {title}
-        </Text>
-      </View>
-      {children}
-      {actionLabel && actionStyle === 'primary' ? (
-        <Pressable
-          accessibilityRole="button"
-          className="min-h-12 flex-row items-center justify-center gap-[10px] rounded-2xl px-[14px]"
-          style={{ backgroundColor: experienceTheme.accentPrimary }}
-        >
-          <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
-            {actionLabel}
-          </Text>
-          <Ionicons color={experienceTheme.accentOnPrimary} name="chevron-forward" size={14} />
-        </Pressable>
-      ) : null}
     </View>
   );
 }
 
-function TeamProfileQuickActions({
-  experienceTheme,
-  isCompact,
-  onOpenRoster,
-}: {
-  experienceTheme: TeamExperienceTheme;
-  isCompact: boolean;
-  onOpenRoster?: () => void;
-}) {
-  return (
-    <View className="flex-row px-5 py-0" {...hookProps('team-profile-container-quick-actions')}>
-      {QUICK_ACTIONS.map((action) => (
-        <Pressable
-          accessibilityRole="button"
-          className="min-h-[50px] flex-1 items-center justify-center gap-[5px]"
-          key={action.label}
-          onPress={action.label === 'Elenco' ? onOpenRoster : undefined}
-          {...hookProps(`team-profile-button-quick-action-${slugify(action.label)}`)}
-        >
-          <Ionicons color={experienceTheme.accentPrimary} name={action.icon} size={isCompact ? 18 : 20} />
-          <Text className="text-center text-[0.75rem] leading-[0.875rem]" style={{ color: experienceTheme.textMuted }}>
-            {action.label}
-          </Text>
-        </Pressable>
-      ))}
-    </View>
-  );
-}
-
-type SummaryMetricProps = {
-  compact?: boolean;
-  desktop?: boolean;
-  label: string;
-  value: number;
-  theme: TeamExperienceTheme;
-  nativeID?: string;
-  testID?: string;
-};
-
-function SummaryMetric({ compact, desktop, label, value, theme, ...props }: SummaryMetricProps) {
-  const widthClass = compact ? 'w-[65px] min-w-[65px] max-w-[65px]' : desktop ? 'w-full max-w-[90px] flex-0' : 'min-w-[72px] flex-1';
-  return (
-    <View className={widthClass} {...props}>
-      <View className="w-full gap-2 overflow-hidden">
-        <Text numberOfLines={1} className="w-full overflow-hidden text-[11px] uppercase leading-[14px]" style={{ color: theme.textMuted }}>
-          {label}
-        </Text>
-        <Text className={compact ? 'self-start font-slab text-[24px] leading-[26px]' : 'self-start font-slab text-[28px] leading-[30px]'} style={{ color: theme.accentPrimary }}>
-          {value}
-        </Text>
-      </View>
-    </View>
-  );
-}
-
-function ResultBadge({
-  item,
-}: {
-  item: {
-    label: MatchResult;
-    tone: 'positive' | 'neutral' | 'negative';
-  };
-}) {
-  const backgroundColor =
-    item.tone === 'positive'
-      ? '#4FA44F'
-      : item.tone === 'neutral'
-        ? '#555555'
-        : '#C3473F';
-
-  return (
-    <View className="h-[30px] w-[30px] items-center justify-center rounded-full" style={{ backgroundColor }}>
-      <Text className="text-[13px] font-bold leading-[18px] text-white">
-        {item.label}
-      </Text>
-    </View>
-  );
-}
-
-function formatFoundedLabel(team: TeamSummary) {
-  if (team.founded_year && team.founded_month && team.founded_day) {
-    const day = `${team.founded_day}`.padStart(2, '0');
-    const month = `${team.founded_month}`.padStart(2, '0');
-    return `Fundado em ${day}/${month}/${team.founded_year}`;
-  }
-
-  if (team.founded_year && team.founded_month) {
-    return `Fundado em ${getMonthLabel(team.founded_month)} de ${team.founded_year}`;
-  }
-
-  if (team.founded_year) {
-    return `Fundado em ${team.founded_year}`;
-  }
-
-  return null;
-}
-
-function getMonthLabel(month: number) {
-  const months = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
-  return months[month - 1] ?? `${month}`;
-}
-
-function buildSummaryStats(matches: MockMatch[]) {
-  const wins = matches.filter((match) => match.goalsFor > match.goalsAgainst).length;
-  const losses = matches.filter((match) => match.goalsFor < match.goalsAgainst).length;
-  const draws = matches.filter((match) => match.goalsFor === match.goalsAgainst).length;
-  const goalsFor = matches.reduce((total, match) => total + match.goalsFor, 0);
-  const goalsAgainst = matches.reduce((total, match) => total + match.goalsAgainst, 0);
-  const totalMatches = matches.length;
-  const performance = totalMatches ? Math.round(((wins * 3 + draws) / (totalMatches * 3)) * 100) : null;
+function buildTeamProfileContextFilters(squads: TeamSquad[], selection: TeamProfileContextSelection) {
+  const modalityOptions = buildModalityOptions(squads);
+  const modality = selection.modality ?? modalityOptions[0]?.value ?? null;
+  const modalitySquads = modality ? squads.filter((squad) => squad.modality === modality) : squads;
+  const ageCategoryOptions = buildAgeCategoryOptions(modalitySquads);
+  const ageCategory = selection.ageCategory ?? ageCategoryOptions[0]?.value ?? null;
+  const ageCategorySquads = ageCategory
+    ? modalitySquads.filter((squad) => squad.age_category === ageCategory)
+    : modalitySquads;
+  const genderOptions = buildGenderOptions(ageCategorySquads);
+  const shouldShowModality = modalityOptions.length > 1;
+  const shouldShowAgeCategory = shouldShowModality
+    ? ageCategoryOptions.length > 1
+    : buildAgeCategoryOptions(squads).length > 1;
+  const shouldShowGender = shouldShowAgeCategory
+    ? genderOptions.length > 1
+    : buildGenderOptions(modalitySquads).length > 1;
 
   return {
-    draws,
-    goalsAgainst,
-    goalsFor,
-    lastResults: matches.slice(0, 10).map((match) => mapResultTone(match)),
-    losses,
-    performanceLabel: performance === null ? '--' : `${performance}%`,
-    wins,
+    ageCategoryOptions,
+    genderOptions,
+    hasAnyFilter: shouldShowModality || shouldShowAgeCategory || shouldShowGender,
+    modalityOptions,
+    shouldShowAgeCategory,
+    shouldShowGender,
+    shouldShowModality,
   };
 }
 
-function mapResultTone(match: MockMatch): { label: MatchResult; tone: 'positive' | 'neutral' | 'negative' } {
-  if (match.goalsFor > match.goalsAgainst) {
-    return { label: 'V', tone: 'positive' };
+function getContextDropdownOptions(
+  filter: ContextFilterKey,
+  filters: ReturnType<typeof buildTeamProfileContextFilters>,
+  selection: TeamProfileContextSelection,
+): Array<OptionSelectItem<string>> {
+  if (filter === 'modality') {
+    return filters.modalityOptions.filter((option) => option.value !== selection.modality);
   }
 
-  if (match.goalsFor < match.goalsAgainst) {
-    return { label: 'D', tone: 'negative' };
+  if (filter === 'ageCategory') {
+    return filters.ageCategoryOptions.filter((option) => option.value !== selection.ageCategory);
   }
 
-  return { label: 'E', tone: 'neutral' };
+  return filters.genderOptions.filter((option) => option.value !== selection.genderCategory);
 }
 
-function getAvailableSummaryFilters(now: Date) {
-  const month = now.getMonth() + 1;
+function buildTeamProfileFilterCapacity(squads: TeamSquad[]): TeamProfileFilterCapacity {
+  const canShowModality = buildModalityOptions(squads).length > 1;
+  const canShowAgeCategory = MODALITY_OPTIONS.some((modality) => {
+    const modalitySquads = squads.filter((squad) => squad.modality === modality);
+    return buildAgeCategoryOptions(modalitySquads).length > 1;
+  });
+  const canShowGender = MODALITY_OPTIONS.some((modality) => {
+    const modalitySquads = squads.filter((squad) => squad.modality === modality);
+    const ageCategories = uniqueValues(modalitySquads.map((squad) => squad.age_category));
+
+    return ageCategories.some((ageCategory) => {
+      const ageCategorySquads = modalitySquads.filter((squad) => squad.age_category === ageCategory);
+      return buildGenderOptions(ageCategorySquads).length > 1;
+    });
+  });
+  const maxVisibleFilters = [canShowModality, canShowAgeCategory, canShowGender].filter(Boolean).length as 0 | 1 | 2 | 3;
+
   return {
-    month: true,
-    sixMonths: month >= 6,
-    start: true,
-    threeMonths: month >= 3,
-    year: true,
+    canShowAgeCategory,
+    canShowGender,
+    canShowModality,
+    maxVisibleFilters,
   };
 }
 
-function getMatchesForFilter(matches: readonly MockMatch[], filter: SummaryFilterKey, now: Date) {
-  const sortedMatches = [...matches].sort((left, right) => getMatchDate(right).getTime() - getMatchDate(left).getTime());
-  const currentYear = now.getFullYear();
-  const currentMonth = now.getMonth() + 1;
-
-  if (filter === 'year') {
-    return sortedMatches.filter((match) => getMatchDate(match).getFullYear() === currentYear);
+function getContextFilterContainerClass(maxVisibleFilters: TeamProfileFilterCapacity['maxVisibleFilters']) {
+  if (maxVisibleFilters === 3) {
+    return 'w-full max-w-[460px]';
   }
 
-  if (filter === 'month') {
-    return sortedMatches.filter((match) => {
-      const date = getMatchDate(match);
-      return date.getFullYear() === currentYear && date.getMonth() + 1 === currentMonth;
-    });
+  if (maxVisibleFilters === 2) {
+    return 'w-full max-w-[300px]';
   }
 
-  if (filter === 'threeMonths') {
-    const startMonth = currentMonth - 2;
-    return sortedMatches.filter((match) => {
-      const date = getMatchDate(match);
-      const month = date.getMonth() + 1;
-      return date.getFullYear() === currentYear && month >= startMonth && month <= currentMonth;
-    });
+  if (maxVisibleFilters === 1) {
+    return 'w-full max-w-[170px]';
   }
 
-  if (filter === 'sixMonths') {
-    const startMonth = currentMonth - 5;
-    return sortedMatches.filter((match) => {
-      const date = getMatchDate(match);
-      const month = date.getMonth() + 1;
-      return date.getFullYear() === currentYear && month >= startMonth && month <= currentMonth;
-    });
-  }
-
-  return sortedMatches;
+  return 'w-0';
 }
 
-function getMatchDate(match: MockMatch) {
-  return new Date(`${match.date}T12:00:00`);
+function buildContextDropdownFrame(screenWidth: number, triggerLayout: ContextFilterLayout) {
+  const preferredWidth = Math.min(Math.max(triggerLayout.width, 156), screenWidth - 32);
+  const preferredLeft = triggerLayout.x;
+  const maxLeft = Math.max(16, screenWidth - preferredWidth - 16);
+
+  return {
+    left: Math.min(Math.max(16, preferredLeft), maxLeft),
+    top: (triggerLayout.y ?? 0) + (triggerLayout.height ?? 42) + 2,
+    width: preferredWidth,
+  };
 }
 
-function slugify(value: string) {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+function resolveTeamProfileContextSelection(
+  squads: TeamSquad[],
+  preference?: Partial<TeamProfileContextSelection> | TeamViewPreference | null,
+): TeamProfileContextSelection {
+  if (!squads.length) {
+    return {
+      ageCategory: null,
+      genderCategory: null,
+      modality: null,
+      squadId: null,
+    };
+  }
+
+  const preferenceRecord = preference as (Partial<TeamProfileContextSelection> & Partial<TeamViewPreference>) | null | undefined;
+  const preferredSquadId = preferenceRecord?.selected_squad_id ?? preferenceRecord?.squadId ?? null;
+  const preferredModality = preferenceRecord?.selected_modality ?? preferenceRecord?.modality ?? null;
+  const preferredGender = preferenceRecord?.selected_gender ?? preferenceRecord?.genderCategory ?? null;
+  const preferredAge = preferenceRecord?.ageCategory ?? null;
+  const squadFromId = squads.find((squad) => squad.id === preferredSquadId);
+
+  if (squadFromId) {
+    return buildContextSelectionFromSquad(squadFromId);
+  }
+
+  const modalityOptions = buildModalityOptions(squads);
+  const modality = preferredModality && modalityOptions.some((option) => option.value === preferredModality)
+    ? preferredModality
+    : modalityOptions[0]?.value ?? null;
+  const modalitySquads = modality ? squads.filter((squad) => squad.modality === modality) : squads;
+  const ageCategoryOptions = buildAgeCategoryOptions(modalitySquads);
+  const ageCategory = preferredAge && ageCategoryOptions.some((option) => option.value === preferredAge)
+    ? preferredAge
+    : ageCategoryOptions[0]?.value ?? null;
+  const ageCategorySquads = ageCategory
+    ? modalitySquads.filter((squad) => squad.age_category === ageCategory)
+    : modalitySquads;
+  const genderOptions = buildGenderOptions(ageCategorySquads);
+  const genderCategory = preferredGender && genderOptions.some((option) => option.value === preferredGender)
+    ? preferredGender
+    : genderOptions[0]?.value ?? null;
+  const matchingSquad = ageCategorySquads.find((squad) => !genderCategory || squad.gender_category === genderCategory)
+    ?? ageCategorySquads[0]
+    ?? modalitySquads[0]
+    ?? squads[0];
+
+  return matchingSquad ? buildContextSelectionFromSquad(matchingSquad) : {
+    ageCategory,
+    genderCategory,
+    modality,
+    squadId: null,
+  };
+}
+
+function buildContextSelectionFromSquad(squad: TeamSquad): TeamProfileContextSelection {
+  return {
+    ageCategory: squad.age_category,
+    genderCategory: squad.gender_category,
+    modality: squad.modality,
+    squadId: squad.id,
+  };
+}
+
+function buildModalityOptions(squads: TeamSquad[]): Array<OptionSelectItem<SportModality>> {
+  return MODALITY_OPTIONS
+    .filter((modality) => squads.some((squad) => squad.modality === modality))
+    .map((modality) => ({
+      label: getModalityLabel(modality),
+      shortLabel: getModalityLabel(modality),
+      value: modality,
+    }));
+}
+
+function buildAgeCategoryOptions(squads: TeamSquad[]): Array<OptionSelectItem<TeamSquadAgeCategory>> {
+  const ageCategories = uniqueValues(squads.map((squad) => squad.age_category));
+
+  return AGE_CATEGORY_OPTIONS
+    .filter((option) => ageCategories.includes(option.value))
+    .map((option) => ({
+      label: option.label,
+      shortLabel: option.shortLabel,
+      value: option.value,
+    }));
+}
+
+function buildGenderOptions(squads: TeamSquad[]): Array<OptionSelectItem<TeamSquadGenderCategory>> {
+  const genderCategories = uniqueValues(squads.map((squad) => squad.gender_category));
+
+  return GENDER_CATEGORY_OPTIONS
+    .filter((option) => genderCategories.includes(option.value))
+    .map((option) => ({
+      label: option.label,
+      shortLabel: option.shortLabel,
+      value: option.value,
+    }));
+}
+
+function uniqueValues<TValue extends string>(values: TValue[]): TValue[] {
+  return Array.from(new Set(values));
 }

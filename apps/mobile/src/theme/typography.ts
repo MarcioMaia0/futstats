@@ -3,6 +3,7 @@ export type FontFamilyToken =
   | 'brandDisplayAlt'
   | 'body'
   | 'bodyEmphasis'
+  | 'condensed'
   | 'mono';
 
 export type TextStyleToken = {
@@ -57,7 +58,8 @@ export const typography: TypographyTheme = {
     body: undefined,
     bodyEmphasis: undefined,
     brandDisplay: 'SedgwickAve_400Regular',
-    brandDisplayAlt: 'RobotoSlab_700Bold',
+    brandDisplayAlt: 'SofiaSansExtraCondensed_700Bold',
+    condensed: 'SofiaSansExtraCondensed_700Bold',
     mono: undefined,
   },
   textStyles: {
@@ -93,7 +95,7 @@ export const typography: TypographyTheme = {
       lineHeight: rem(2.25),
     },
     eyebrow: {
-      fontFamily: 'RobotoSlab_700Bold',
+      fontFamily: 'SofiaSansExtraCondensed_700Bold',
       fontSize: rem(0.75),
       fontWeight: '900',
       letterSpacing: 1,
@@ -106,22 +108,25 @@ export const typography: TypographyTheme = {
       lineHeight: rem(1.5),
     },
     headingLg: {
-      fontFamily: 'RobotoSlab_700Bold',
+      fontFamily: 'SofiaSansExtraCondensed_700Bold',
       fontSize: rem(1.5),
       fontWeight: '900',
       lineHeight: rem(1.875),
+      textTransform: 'uppercase',
     },
     headingMd: {
-      fontFamily: 'RobotoSlab_700Bold',
+      fontFamily: 'SofiaSansExtraCondensed_700Bold',
       fontSize: rem(1.125),
       fontWeight: '900',
       lineHeight: rem(1.5),
+      textTransform: 'uppercase',
     },
     headingSm: {
-      fontFamily: 'RobotoSlab_700Bold',
+      fontFamily: 'SofiaSansExtraCondensed_700Bold',
       fontSize: rem(0.9375),
       fontWeight: '800',
       lineHeight: rem(1.25),
+      textTransform: 'uppercase',
     },
     input: {
       fontSize: rem(0.9375),

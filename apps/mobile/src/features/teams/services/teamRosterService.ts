@@ -1,5 +1,6 @@
 import { supabase } from '../../../lib/supabase';
-import type { ModalityPositionCode } from '../../../config/modalityPositions';
+import { getModalityPositionShortLabel, type ModalityPositionCode } from '../../../config/modalityPositions';
+import type { PersonGender } from '../../../config/personGender';
 import type { SportModality } from './teamService';
 
 export type TeamRosterRole = 'PLAYER' | 'COMMITTEE' | 'DIRECTOR' | 'PRESIDENT';
@@ -9,28 +10,42 @@ export type TeamRosterMember = {
   displayName: string;
   fullName: string | null;
   frameDefaultsByModality: Partial<Record<SportModality, 'UNASSIGNED' | 'FIRST_FRAME' | 'SECOND_FRAME'>>;
+  gender: PersonGender | null;
   hasLinkedUser: boolean;
   id: string;
   isOperational: boolean;
   joinedAtLabel: string;
   nickname: string | null;
+  personId: string;
   positionLabelsByModality: Partial<Record<SportModality, string[]>>;
   positionLabel: string | null;
   roles: TeamRosterRole[];
   shirtNumber: number | null;
+  staffSquadIdsByRole: Partial<Record<Exclude<TeamRosterRole, 'PLAYER'>, string[]>>;
+  squadIds: string[];
+  teamPlayerId: string | null;
 };
 
 export type CreateQuickTeamRosterPersonPayload = {
   addAsPlayer: boolean;
+  avatarUploadToken?: string | null;
   dominantFoot: 'RIGHT' | 'LEFT' | 'BOTH' | null;
   fullName: string;
+  gender: PersonGender | null;
   modality: string | null;
   nickname: string;
   positionCodes: string[];
   sportContexts?: Partial<Record<SportModality, {
     frameType: 'UNASSIGNED' | 'FIRST_FRAME' | 'SECOND_FRAME';
     positionCodes: ModalityPositionCode[];
+    squadIds: string[];
   }>>;
+};
+
+export type SaveTeamRosterMemberConfigPayload = {
+  gender: PersonGender | null;
+  staffSquadIdsByRole?: Partial<Record<Exclude<TeamRosterRole, 'PLAYER'>, string[]>>;
+  squadIds: string[];
 };
 
 type TeamMemberRow = {
@@ -42,6 +57,7 @@ type TeamMemberRow = {
 type PersonRow = {
   avatar_media_id: string | null;
   full_name: string | null;
+  gender: PersonGender | null;
   id: string;
   nickname: string | null;
 };
@@ -59,11 +75,13 @@ type PlayerPositionRow = {
 };
 
 type TeamPlayerRow = {
+  id: string;
   player_id: string;
   team_member_id: string;
 };
 
 type ModalityPositionRow = {
+  code: ModalityPositionCode;
   id: string;
   label: string;
   modality: SportModality;
@@ -84,6 +102,17 @@ type TeamPlayerFrameDefaultRow = {
   default_frame_type: 'UNASSIGNED' | 'FIRST_FRAME' | 'SECOND_FRAME';
   modality: SportModality;
   player_id: string;
+};
+
+type TeamSquadPlayerRow = {
+  team_player_id: string;
+  team_squad_id: string;
+};
+
+type TeamSquadStaffAssignmentRow = {
+  role: Exclude<TeamRosterRole, 'PLAYER'>;
+  team_member_id: string;
+  team_squad_id: string;
 };
 
 export async function fetchTeamRoster(teamId: string): Promise<TeamRosterMember[]> {
@@ -115,7 +144,7 @@ export async function fetchTeamRoster(teamId: string): Promise<TeamRosterMember[
   ] = await Promise.all([
     supabase
       .from('persons')
-      .select('id, full_name, nickname, avatar_media_id')
+      .select('id, full_name, nickname, gender, avatar_media_id')
       .in('id', personIds),
     supabase
       .from('users')
@@ -124,7 +153,7 @@ export async function fetchTeamRoster(teamId: string): Promise<TeamRosterMember[
       .is('deleted_at', null),
     supabase
       .from('team_players')
-      .select('team_member_id, player_id')
+      .select('id, team_member_id, player_id')
       .in('team_member_id', memberIds)
       .eq('status', 'ACTIVE'),
   ]);
@@ -147,12 +176,15 @@ export async function fetchTeamRoster(teamId: string): Promise<TeamRosterMember[
 
   const userIds = uniqueValues(users.map((user) => user.id));
   const playerIds = uniqueValues(teamPlayers.map((teamPlayer) => teamPlayer.player_id));
+  const teamPlayerIds = uniqueValues(teamPlayers.map((teamPlayer) => teamPlayer.id));
   const avatarMediaIds = uniqueValues(people.map((person) => person.avatar_media_id).filter(Boolean) as string[]);
 
   const [
     { data: roleRows, error: rolesError },
     { data: playerPositionRows, error: playerPositionsError },
     { data: frameDefaultRows, error: frameDefaultsError },
+    { data: squadPlayerRows, error: squadPlayersError },
+    { data: squadStaffRows, error: squadStaffError },
     { data: mediaRows, error: mediaError },
   ] = await Promise.all([
     userIds.length
@@ -176,6 +208,20 @@ export async function fetchTeamRoster(teamId: string): Promise<TeamRosterMember[
           .eq('team_id', teamId)
           .in('player_id', playerIds)
       : Promise.resolve({ data: [], error: null }),
+    teamPlayerIds.length
+      ? supabase
+          .from('team_squad_players')
+          .select('team_player_id, team_squad_id')
+          .in('team_player_id', teamPlayerIds)
+          .eq('status', 'ACTIVE')
+      : Promise.resolve({ data: [], error: null }),
+    memberIds.length
+      ? supabase
+          .from('team_squad_staff_assignments')
+          .select('team_member_id, team_squad_id, role')
+          .in('team_member_id', memberIds)
+          .eq('status', 'ACTIVE')
+      : Promise.resolve({ data: [], error: null }),
     avatarMediaIds.length
       ? supabase
           .from('media_assets')
@@ -196,6 +242,14 @@ export async function fetchTeamRoster(teamId: string): Promise<TeamRosterMember[
     throw frameDefaultsError;
   }
 
+  if (squadPlayersError && !isMissingRelationError(squadPlayersError)) {
+    throw squadPlayersError;
+  }
+
+  if (squadStaffError && !isMissingRelationError(squadStaffError)) {
+    throw squadStaffError;
+  }
+
   if (mediaError) {
     throw mediaError;
   }
@@ -205,7 +259,7 @@ export async function fetchTeamRoster(teamId: string): Promise<TeamRosterMember[
   const { data: modalityPositionRows, error: modalityPositionsError } = modalityPositionIds.length
     ? await supabase
         .from('modality_positions')
-        .select('id, label, modality, sort_order')
+        .select('id, code, label, modality, sort_order')
         .in('id', modalityPositionIds)
         .order('sort_order', { ascending: true })
     : { data: [], error: null };
@@ -228,6 +282,8 @@ export async function fetchTeamRoster(teamId: string): Promise<TeamRosterMember[
     (modalityPositionRows ?? []) as ModalityPositionRow[],
   );
   const frameDefaultsByPlayerId = groupFrameDefaultsByPlayerId((frameDefaultRows ?? []) as TeamPlayerFrameDefaultRow[]);
+  const squadIdsByTeamPlayerId = groupSquadIdsByTeamPlayerId((squadPlayerRows ?? []) as TeamSquadPlayerRow[]);
+  const staffSquadIdsByRoleByMemberId = groupStaffSquadIdsByRoleByMemberId((squadStaffRows ?? []) as TeamSquadStaffAssignmentRow[]);
 
   return members.map((member) => {
     const person = personById.get(member.person_id);
@@ -242,21 +298,27 @@ export async function fetchTeamRoster(teamId: string): Promise<TeamRosterMember[
     const positionLabels = teamPlayer ? positionLabelsByPlayerId.get(teamPlayer.player_id) ?? [] : [];
     const positionLabelsByModality = teamPlayer ? positionLabelsByModalityByPlayerId.get(teamPlayer.player_id) ?? {} : {};
     const frameDefaultsByModality = teamPlayer ? frameDefaultsByPlayerId.get(teamPlayer.player_id) ?? {} : {};
+    const squadIds = teamPlayer ? squadIdsByTeamPlayerId.get(teamPlayer.id) ?? [] : [];
 
     return {
       avatarUrl,
       displayName,
       frameDefaultsByModality,
       fullName: person?.full_name ?? null,
+      gender: person?.gender ?? null,
       hasLinkedUser: Boolean(user),
       id: member.id,
       isOperational: !user,
       joinedAtLabel: formatJoinedAtLabel(member.joined_at, Boolean(user)),
       nickname: person?.nickname ?? null,
+      personId: member.person_id,
       positionLabelsByModality,
       positionLabel: positionLabels.length ? positionLabels.join(', ') : null,
       roles,
       shirtNumber: null,
+      staffSquadIdsByRole: staffSquadIdsByRoleByMemberId.get(member.id) ?? {},
+      squadIds,
+      teamPlayerId: teamPlayer?.id ?? null,
     };
   });
 }
@@ -268,8 +330,10 @@ export async function createQuickTeamRosterPerson(
   const { error } = await supabase.rpc('create_team_roster_quick_person', {
     p_payload: {
       add_as_player: payload.addAsPlayer,
+      avatar_upload_token: payload.avatarUploadToken ?? null,
       dominant_foot: payload.dominantFoot,
       full_name: payload.fullName,
+      gender: payload.gender,
       modality: payload.modality,
       nickname: payload.nickname,
       position_codes: payload.positionCodes,
@@ -283,6 +347,63 @@ export async function createQuickTeamRosterPerson(
   }
 }
 
+export async function saveTeamRosterMemberConfig(
+  teamMemberId: string,
+  payload: SaveTeamRosterMemberConfigPayload,
+): Promise<void> {
+  const { error } = await supabase.rpc('save_team_roster_member_config', {
+    p_payload: {
+      gender: payload.gender,
+      staff_squad_ids_by_role: payload.staffSquadIdsByRole ?? {},
+      squad_ids: uniqueValues(payload.squadIds),
+    },
+    p_team_member_id: teamMemberId,
+  });
+
+  if (error) {
+    throw error;
+  }
+}
+
+export async function saveTeamPlayerSquads(teamPlayerId: string, squadIds: string[]): Promise<void> {
+  const normalizedSquadIds = uniqueValues(squadIds);
+
+  const { error: deactivateError } = await supabase
+    .from('team_squad_players')
+    .update({ status: 'INACTIVE' })
+    .eq('team_player_id', teamPlayerId)
+    .eq('status', 'ACTIVE');
+
+  if (deactivateError) {
+    throw deactivateError;
+  }
+
+  if (!normalizedSquadIds.length) {
+    return;
+  }
+
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+
+  if (authError) {
+    throw authError;
+  }
+
+  const { error: insertError } = await supabase
+    .from('team_squad_players')
+    .insert(
+      normalizedSquadIds.map((teamSquadId) => ({
+        created_by_user_id: authData.user?.id ?? null,
+        status: 'ACTIVE',
+        team_player_id: teamPlayerId,
+        team_squad_id: teamSquadId,
+      })),
+    );
+
+  if (insertError) {
+    throw insertError;
+  }
+}
+
 function buildSportContextsPayload(
   sportContexts?: CreateQuickTeamRosterPersonPayload['sportContexts'],
 ) {
@@ -290,6 +411,7 @@ function buildSportContextsPayload(
     default_frame_type: context?.frameType ?? 'UNASSIGNED',
     modality,
     position_codes: context?.positionCodes ?? [],
+    squad_ids: context?.squadIds ?? [],
   }));
 }
 
@@ -304,7 +426,12 @@ function groupRolesByUserId(rows: UserTeamRoleRow[]) {
 }
 
 function groupPositionLabelsByPlayerId(rows: PlayerPositionRow[], modalityPositions: ModalityPositionRow[]) {
-  const labelByPositionId = new Map(modalityPositions.map((position) => [position.id, position.label]));
+  const labelByPositionId = new Map(
+    modalityPositions.map((position) => [
+      position.id,
+      getModalityPositionShortLabel(position.modality, position.code),
+    ]),
+  );
   const grouped = new Map<string, string[]>();
 
   for (const row of rows) {
@@ -332,7 +459,10 @@ function groupPositionLabelsByModalityByPlayerId(rows: PlayerPositionRow[], moda
     }
 
     const current = grouped.get(row.player_id) ?? {};
-    current[position.modality] = uniqueValues([...(current[position.modality] ?? []), position.label]);
+    current[position.modality] = uniqueValues([
+      ...(current[position.modality] ?? []),
+      getModalityPositionShortLabel(position.modality, position.code),
+    ]);
     grouped.set(row.player_id, current);
   }
 
@@ -349,6 +479,34 @@ function groupFrameDefaultsByPlayerId(rows: TeamPlayerFrameDefaultRow[]) {
   }
 
   return grouped;
+}
+
+function groupSquadIdsByTeamPlayerId(rows: TeamSquadPlayerRow[]) {
+  const grouped = new Map<string, string[]>();
+
+  for (const row of rows) {
+    grouped.set(row.team_player_id, uniqueValues([...(grouped.get(row.team_player_id) ?? []), row.team_squad_id]));
+  }
+
+  return grouped;
+}
+
+function groupStaffSquadIdsByRoleByMemberId(rows: TeamSquadStaffAssignmentRow[]) {
+  const grouped = new Map<string, Partial<Record<Exclude<TeamRosterRole, 'PLAYER'>, string[]>>>();
+
+  for (const row of rows) {
+    const current = grouped.get(row.team_member_id) ?? {};
+    current[row.role] = uniqueValues([...(current[row.role] ?? []), row.team_squad_id]);
+    grouped.set(row.team_member_id, current);
+  }
+
+  return grouped;
+}
+
+function isMissingRelationError(error: { code?: string; message?: string }) {
+  return error.code === '42P01'
+    || error.code === 'PGRST205'
+    || error.message?.toLowerCase().includes("could not find the table");
 }
 
 function normalizeDisplayName(...values: Array<string | null | undefined>) {

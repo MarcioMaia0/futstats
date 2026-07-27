@@ -1,7 +1,7 @@
 ﻿# FUTSTATS Documentation Manifest
 
 Generated on: 2026-07-20
-Total files: 456
+Total files: 458
 
 Note: backup folders `docs/backup-*` are intentionally excluded from this manifest.
 
@@ -317,6 +317,9 @@ Note: backup folders `docs/backup-*` are intentionally excluded from this manife
 - `Implementation/Database/Table_Spec_team_player_frame_defaults.md`
 - `Implementation/Database/Table_Spec_team_players.md`
 - `Implementation/Database/Table_Spec_team_social_connections.md`
+- `Implementation/Database/Table_Spec_team_squad_players.md`
+- `Implementation/Database/Table_Spec_team_squad_staff_assignments.md`
+- `Implementation/Database/Table_Spec_team_squads.md`
 - `Implementation/Database/Table_Spec_team_staff_defaults.md`
 - `Implementation/Database/Table_Spec_team_settings.md`
 - `Implementation/Database/Table_Spec_teams.md`

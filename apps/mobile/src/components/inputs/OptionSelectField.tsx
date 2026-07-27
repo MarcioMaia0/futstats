@@ -21,6 +21,7 @@ type OptionSelectFieldProps<TValue extends string = string> = {
   options: Array<OptionSelectItem<TValue>>;
   placeholder?: string;
   searchPlaceholder?: string;
+  searchEnabled?: boolean;
   selectionMode?: 'single' | 'multi';
   theme: TeamExperienceTheme;
   value: TValue[];
@@ -36,6 +37,7 @@ export function OptionSelectField<TValue extends string = string>({
   options,
   placeholder = 'Selecionar',
   searchPlaceholder = 'Buscar',
+  searchEnabled = true,
   selectionMode = 'single',
   theme,
   value,
@@ -111,13 +113,13 @@ export function OptionSelectField<TValue extends string = string>({
 
   return (
     <View className="gap-2" nativeID={nativeID} testID={testID}>
-      <Text className="text-[0.95rem] font-bold leading-5" style={{ color: theme.accentPrimary }}>
+      <Text className="text-lg font-bold leading-5" style={{ color: theme.accentPrimary }}>
         {label}
       </Text>
 
       <Pressable
         accessibilityRole="button"
-        className="min-h-[48px] flex-row items-center justify-between rounded-[18px] border px-3 py-2"
+        className="min-h-[48px] flex-row items-center justify-between rounded-lg border px-3 py-2"
         onPress={() => setIsOpen(true)}
         style={{
           backgroundColor: theme.surfaceBase,
@@ -136,14 +138,14 @@ export function OptionSelectField<TValue extends string = string>({
                     borderColor: `${theme.accentPrimary}AA`,
                   }}
                 >
-                  <Text className="text-[0.8rem] font-bold leading-4" style={{ color: theme.accentPrimary }}>
+                  <Text className="text-lg font-bold leading-4" style={{ color: theme.accentPrimary }}>
                     {option.shortLabel ?? option.label}
                   </Text>
                 </View>
               ))}
             </View>
           ) : (
-            <Text className="text-[0.95rem] leading-5" style={{ color: theme.textMuted }}>
+            <Text className="text-lg leading-5" style={{ color: theme.textMuted }}>
               {summaryLabel}
             </Text>
           )}
@@ -153,38 +155,40 @@ export function OptionSelectField<TValue extends string = string>({
       </Pressable>
 
       <Modal animationType="fade" transparent visible={isOpen} onRequestClose={handleClose}>
-        <View className="flex-1 justify-end bg-black/70 px-4 pb-4">
+        <View className="flex-1 justify-center bg-black/70 px-4 pb-4">
           <View
-            className="max-h-[82%] rounded-[24px] border p-4"
+            className="max-h-[82%] rounded-xl border p-4"
             style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault }}
           >
             <View className="mb-4 flex-row items-start justify-between gap-3">
               <View className="min-w-0 flex-1">
-                <Text className="font-slab text-[1.35rem] leading-6" style={{ color: theme.accentPrimary }}>
+                <Text className="font-slab text-3xl leading-6 uppercase" style={{ color: theme.accentPrimary }}>
                   {modalTitle ?? label}
                 </Text>
-                <Text className="mt-1 text-[0.85rem] leading-4" style={{ color: theme.textMuted }}>
+                <Text className="mt-1 text-lg leading-4" style={{ color: theme.textMuted }}>
                   {selectionMode === 'multi' ? 'Selecione uma ou mais opcoes.' : 'Selecione uma opcao.'}
                 </Text>
               </View>
 
-              <Pressable accessibilityRole="button" className="h-9 w-9 items-center justify-center rounded-full" onPress={handleClose}>
+              <Pressable accessibilityRole="button" className="h-9 w-9 items-center justify-center rounded-lg" onPress={handleClose}>
                 <Ionicons color={theme.textMuted} name="close" size={18} />
               </Pressable>
             </View>
 
-            <TextInput
-              className="mb-3 min-h-[44px] rounded-[16px] border px-3 text-[0.95rem]"
-              onChangeText={setQuery}
-              placeholder={searchPlaceholder}
-              placeholderTextColor={theme.textMuted}
-              style={{
-                backgroundColor: theme.surfaceBase,
-                borderColor: theme.borderDefault,
-                color: theme.textPrimary,
-              }}
-              value={query}
-            />
+            { searchEnabled ? (
+              <TextInput
+                className="mb-3 min-h-[44px] rounded-lg border px-3 text-lg"
+                onChangeText={setQuery}
+                placeholder={searchPlaceholder}
+                placeholderTextColor={theme.textMuted}
+                style={{
+                  backgroundColor: theme.surfaceBase,
+                  borderColor: theme.borderDefault,
+                  color: theme.textPrimary,
+                }}
+                value={query}
+              />
+            ): null}
 
             <ScrollView className="max-h-[440px]" showsVerticalScrollIndicator={false}>
               {groupedOptions.length ? (
@@ -192,7 +196,7 @@ export function OptionSelectField<TValue extends string = string>({
                   {groupedOptions.map((group) => (
                     <View key={group.group ?? 'ungrouped'} className="gap-2">
                       {group.group ? (
-                        <Text className="text-[0.78rem] font-bold uppercase leading-4" style={{ color: theme.textMuted }}>
+                        <Text className="text-lg font-bold uppercase leading-4" style={{ color: theme.textMuted }}>
                           {group.group}
                         </Text>
                       ) : null}
@@ -206,7 +210,7 @@ export function OptionSelectField<TValue extends string = string>({
                               key={option.value}
                               accessibilityRole={selectionMode === 'multi' ? 'checkbox' : 'button'}
                               accessibilityState={{ checked: isSelected, disabled: option.disabled }}
-                              className="min-h-[54px] flex-row items-center gap-3 rounded-[18px] border px-3 py-2"
+                              className="min-h-[54px] flex-row items-center gap-3 rounded-lg border px-3 py-2"
                               disabled={option.disabled}
                               onPress={() => handleToggleOption(option)}
                               style={{
@@ -215,29 +219,29 @@ export function OptionSelectField<TValue extends string = string>({
                                 opacity: option.disabled ? 0.5 : 1,
                               }}
                             >
-                              {option.shortLabel ? (
+                              {/*{option.shortLabel ? (
                                 <View
-                                  className="h-9 min-w-10 items-center justify-center rounded-full border px-2"
+                                  className="h-9 min-w-10 items-center justify-center rounded-lg border px-2"
                                   style={{
                                     backgroundColor: isSelected ? theme.accentPrimary : theme.surfaceCard,
                                     borderColor: isSelected ? theme.accentPrimary : theme.borderDefault,
                                   }}
                                 >
                                   <Text
-                                    className="text-[0.8rem] font-bold leading-4"
+                                    className="text-lg font-bold leading-4"
                                     style={{ color: isSelected ? theme.accentOnPrimary : theme.textPrimary }}
                                   >
                                     {option.shortLabel}
                                   </Text>
                                 </View>
-                              ) : null}
+                              ) : null}*/}
 
                               <View className="min-w-0 flex-1">
-                                <Text className="text-[0.98rem] font-bold leading-5" style={{ color: theme.textPrimary }}>
+                                <Text className="text-lg font-bold leading-5" style={{ color: theme.textPrimary }}>
                                   {option.label}
                                 </Text>
                                 {option.description ? (
-                                  <Text className="mt-1 text-[0.82rem] leading-4" style={{ color: theme.textMuted }}>
+                                  <Text className="mt-1 text-lg leading-4" style={{ color: theme.textMuted }}>
                                     {option.description}
                                   </Text>
                                 ) : null}
@@ -257,7 +261,7 @@ export function OptionSelectField<TValue extends string = string>({
                 </View>
               ) : (
                 <View className="min-h-[96px] items-center justify-center">
-                  <Text className="text-center text-[0.95rem] leading-5" style={{ color: theme.textMuted }}>
+                  <Text className="text-center text-lg leading-5" style={{ color: theme.textMuted }}>
                     {emptyLabel}
                   </Text>
                 </View>
@@ -265,16 +269,18 @@ export function OptionSelectField<TValue extends string = string>({
             </ScrollView>
 
             {selectionMode === 'multi' ? (
-              <Pressable
-                accessibilityRole="button"
-                className="mt-4 min-h-[46px] items-center justify-center rounded-[16px] px-4"
-                onPress={handleClose}
-                style={{ backgroundColor: theme.accentPrimary }}
-              >
-                <Text className="text-[0.95rem] font-bold leading-5" style={{ color: theme.accentOnPrimary }}>
-                  Confirmar
-                </Text>
-              </Pressable>
+              <View className="w-full mt-8 items-center">
+                <Pressable
+                  accessibilityRole="button"
+                  className="min-h-[52px] items-center justify-center rounded-lg px-4 w-[200px]"
+                  onPress={handleClose}
+                  style={{ backgroundColor: theme.accentPrimary }}
+                >
+                  <Text className="text-xl font-bold leading-5" style={{ color: theme.accentOnPrimary }}>
+                    Confirmar
+                  </Text>
+                </Pressable>
+              </View>
             ) : null}
           </View>
         </View>

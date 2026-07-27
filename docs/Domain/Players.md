@@ -90,7 +90,9 @@ Representar atletas e seu histórico esportivo.
 - Um atleta pode pertencer a vários times via `team_players`.
 - Um atleta avulso de uma partida não deve virar `team_player` automaticamente.
 - O mesmo `player` pode acumular histórico em partidas de times diferentes.
-- Papéis de gestão do time não ficam em `players`; ficam em `user_team_roles`.
+- Papéis de gestão do time não ficam em `players`; ficam em `user_team_roles` quando globais ao time, ou em `team_squad_staff_assignments` quando específicos de uma categoria operacional.
+- Gênero é atributo de `persons`, não de `players`.
+- O vínculo esportivo por categoria (`team_squad_players`) exige compatibilidade entre `persons.gender` e `team_squads.gender_category`.
 
 ## Regra de merge por reivindicação
 

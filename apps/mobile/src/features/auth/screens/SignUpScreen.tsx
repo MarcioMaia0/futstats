@@ -281,7 +281,7 @@ export function SignUpScreen({ onBackToLogin }: SignUpScreenProps) {
           </View>*/}
 
           <View className="gap-2" {...hookProps('sign-up-container-hero')}>
-            <Text className="text-center font-slab text-[2rem] leading-[2.3rem] text-brand-gold" {...hookProps('sign-up-text-title')}>
+            <Text className="text-center font-slab text-[2rem] leading-[2.3rem] text-brand-gold uppercase" {...hookProps('sign-up-text-title')}>
               Criar conta
             </Text>
             <Text className="text-center text-base leading-6 text-text-subdued" {...hookProps('sign-up-text-subtitle')}>
