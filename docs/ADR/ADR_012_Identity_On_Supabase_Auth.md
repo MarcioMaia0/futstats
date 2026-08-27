@@ -3,7 +3,7 @@ title: ADR 012 Identity On Supabase Auth
 status: Draft
 version: 1.1.0
 owner: Product Architecture
-last_update: 2026-07-14
+last_update: 2026-07-29
 related_documents:
   - ADR_004_Account_User_Player_Separation.md
   - ../Domain/Identity.md
@@ -67,7 +67,12 @@ Quando uma pessoa entra no app e reivindica histórico esportivo criado operacio
 
 - o sistema não deve anexar `user_id` diretamente em `players`;
 - o sistema deve consolidar a identidade em torno de `persons` e `players.person_id`;
+- a reivindicação deve partir de `source_person_id` para `target_person_id`;
+- a `person` real vinculada ao usuário autenticado deve permanecer como destino canônico;
+- a `person` operacional criada pelo time deve ser tratada como origem temporária;
 - se necessário, registros esportivos operacionais devem ser reatribuídos ao `player` canônico da pessoa real;
+- se a pessoa real ainda não possuir `player` e a reivindicação envolver histórico esportivo, o sistema deve criar o `player` canônico antes do merge;
+- funções de diretoria, comissão, presidência e técnico por quadro devem ser consolidadas via `team_members`, `team_squad_staff_assignments` e `team_squad_staff_frame_assignments`, não via `players`;
 - o histórico esportivo deve sobreviver à exclusão ou desativação da presença autenticada (`public.users`).
 
 ## Consequências

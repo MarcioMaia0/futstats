@@ -14,14 +14,17 @@ export type ApprovalToggles = {
 
 export type ApprovalPlayerFrameType = 'UNASSIGNED' | 'FIRST_FRAME' | 'SECOND_FRAME';
 export type ApprovalPlayerFrameChoice = 'NONE' | ApprovalPlayerFrameType;
+export type ApprovalStaffFrameType = 'FIRST_FRAME' | 'SECOND_FRAME';
 
 export type ApprovalPlayerSportContext = {
   frameType: ApprovalPlayerFrameType;
+  jerseyNumber?: string | null;
   modality: SportModality;
   squadId: string;
 };
 
 export type ApprovalStaffSportContext = {
+  headCoachFrameTypes?: ApprovalStaffFrameType[];
   modality: SportModality;
   squadId: string;
 };
@@ -166,13 +169,39 @@ export function buildApprovalSportContextPayload(sportContexts: Partial<Record<s
     .filter((context): context is ApprovalPlayerSportContext => Boolean(context?.squadId))
     .map((context) => ({
       default_frame_type: context.frameType ?? 'UNASSIGNED',
+      default_jersey_number: normalizeApprovalJerseyNumber(context.jerseyNumber),
       modality: context.modality,
       squad_id: context.squadId,
     }));
+}
+
+function normalizeApprovalJerseyNumber(value?: string | null) {
+  const normalizedValue = String(value ?? '').replace(/[^0-9]/g, '');
+
+  if (!normalizedValue) {
+    return null;
+  }
+
+  const jerseyNumber = Number(normalizedValue);
+
+  return jerseyNumber > 0 ? jerseyNumber : null;
 }
 
 export function buildApprovalStaffSquadIdsPayload(sportContexts: Partial<Record<string, ApprovalStaffSportContext>>) {
   return Object.values(sportContexts)
     .filter((context): context is ApprovalStaffSportContext => Boolean(context?.squadId))
     .map((context) => context.squadId);
+}
+
+export function buildApprovalStaffFrameAssignmentsPayload(sportContexts: Partial<Record<string, ApprovalStaffSportContext>>) {
+  return Object.values(sportContexts)
+    .filter((context): context is ApprovalStaffSportContext => Boolean(context?.squadId))
+    .flatMap((context) =>
+      (context.headCoachFrameTypes ?? []).map((frameType) => ({
+        frame_type: frameType,
+        role: 'COMMITTEE' as const,
+        squad_id: context.squadId,
+        staff_function: 'HEAD_COACH' as const,
+      })),
+    );
 }

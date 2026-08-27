@@ -1,9 +1,9 @@
 ---
 title: Table Spec persons
 status: Draft
-version: 2.1.0
+version: 2.2.0
 owner: Product Architecture
-last_update: 2026-07-21
+last_update: 2026-07-30
 related_documents:
   - Table_Spec_accounts.md
   - Table_Spec_users.md
@@ -177,6 +177,22 @@ Regra central:
 - `players` não deve duplicar gênero;
 - `team_squads.gender_category` continua representando o gênero da categoria operacional;
 - para vínculo de atleta em `team_squad_players`, apenas categorias `MALE` e `FEMALE` são aceitas, e `persons.gender` precisa coincidir.
+
+### `birth_date`
+
+- tipo físico: `date`
+- nulidade: `nullable`
+- default: sem default
+- finalidade:
+  - registrar a data de nascimento canônica da pessoa;
+  - atender o perfil do usuário mesmo quando a pessoa ainda não tem `players`;
+  - alimentar solicitações de consolidação de histórico e comparações de identidade.
+
+Regra central:
+
+- `birth_date` pertence a `persons`, não exclusivamente a `players`;
+- `players.birth_date` pode existir como dado legado/esportivo, mas a identidade-base do usuário deve usar `persons.birth_date`;
+- a data não pode ser futura.
 
 ### `created_at`
 
@@ -415,13 +431,17 @@ Fluxo:
 
 Quando um usuário real entra no app e reivindica histórico operacional:
 
-- a consolidação deve respeitar a `person` canônica do usuário;
-- `players` operacionais podem ser reatribuídos para o `player` canônico vinculado a essa pessoa;
-- vínculos contextuais do time devem ser consolidados em favor da pessoa real.
+- a consolidação deve respeitar a `person` canônica do usuário como `target_person_id`;
+- a `person` operacional criada pelo time deve ser tratada como `source_person_id`;
+- dados cadastrais da `person` real nao devem ser sobrescritos automaticamente por dados da origem operacional;
+- vinculos contextuais do time devem ser consolidados em favor da pessoa real;
+- papeis e funcoes ligados a `team_members`, como diretoria, comissao e tecnico por quadro, devem ser reapontados para o `target_team_member_id`;
+- `players` operacionais podem ser reatribuídos para o `player` canônico vinculado a essa pessoa quando houver identidade esportiva.
 
 Regra importante:
 
 - não criar nova `person` sem necessidade quando já existir correspondência confiável.
+- nao trocar a `person` do usuario real por uma `person` operacional; o caminho correto e reapontar a origem operacional para a identidade real.
 
 ## Regras de atualização
 
@@ -466,6 +486,47 @@ Esta tabela é base para:
 - `match_referees`
 - `player_profile_summary`
 - APIs de auth e player
+
+## Atualizacao operacional por gestor de time
+
+No estado implementado em 2026-07-28, a RPC `save_team_roster_member_config(uuid, jsonb)` pode atualizar dados basicos de `persons` quando a pessoa e integrante operacional de um time e nao possui `public.users` vinculado.
+
+Campos aceitos nesse contexto:
+
+- `full_name`
+- `nickname`
+- `avatar_upload_token`
+
+Regras:
+
+- a chamada precisa ser feita por gestor do time do `team_member`;
+- se existir `public.users` ativo para a `person`, a RPC deve bloquear a alteracao com `TEAM_MEMBER_IDENTITY_LINKED_USER`;
+- se `avatar_upload_token` for enviado, ele precisa apontar para `media_assets` temporario do usuario autenticado, com `domain = IDENTITY`, `purpose = USER_AVATAR` e `status = UPLOADED`;
+- ao aceitar o avatar, a RPC promove o `media_assets` removendo `is_temporary` e `expires_at`;
+- `search_name` deve ser recalculado a partir de nome e apelido efetivos.
+
+Essa regra existe para permitir que gestores mantenham dados de pessoas operacionais cadastradas pelo time, sem tomar posse de dados de usuarios reais.
+
+## Atualizacao pelo proprio usuario
+
+No estado implementado em 2026-07-30, a RPC `save_current_user_profile_settings(jsonb)` salva as configuracoes do perfil do usuario autenticado.
+
+Campos aceitos:
+
+- `full_name`
+- `nickname`
+- `username`
+- `gender`
+- `birth_date`
+- `contact_phone`
+- `avatar_upload_token`
+
+Responsabilidades:
+
+- atualizar `persons.full_name`, `persons.nickname`, `persons.gender`, `persons.birth_date`, `persons.avatar_media_id` e `persons.search_name`;
+- atualizar `users.username`, `users.display_name`, `users.contact_phone` e `users.avatar_url`;
+- validar username, genero e data de nascimento;
+- consumir upload temporario de avatar (`media_assets`) quando `avatar_upload_token` for informado.
 
 ## Resumo estrutural
 

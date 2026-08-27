@@ -9,6 +9,7 @@ related_documents:
   - Components.md
   - Reusable_Building_Blocks.md
   - Screens/Team_Roster.md
+  - Screens/Person_Player_Search.md
   - Screens/Icon_Preview.md
   - Screens/Notifications.md
 ---
@@ -40,6 +41,7 @@ Antes de definir novo componente, fluxo ou hook, consultar `Reusable_Building_Bl
 - `Screens/Team_Profile.md`
 - `Screens/Team_Settings.md`
 - `Screens/Team_Roster.md`
+- `Screens/Person_Player_Search.md`
 - `Screens/Notifications.md`
 - `Screens/Icon_Preview.md`
 

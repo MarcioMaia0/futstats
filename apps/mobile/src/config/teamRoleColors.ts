@@ -1,0 +1,3 @@
+export const TEAM_STAFF_FUNCTION_COLORS = {
+  HEAD_COACH: '#4F7C8A',
+};

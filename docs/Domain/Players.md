@@ -3,7 +3,7 @@ title: Players Domain
 status: Draft
 version: 1.0.0
 owner: Product Architecture
-last_update: 2026-07-09
+last_update: 2026-07-29
 related_documents: []
 ---
 
@@ -95,6 +95,16 @@ Representar atletas e seu histórico esportivo.
 - O vínculo esportivo por categoria (`team_squad_players`) exige compatibilidade entre `persons.gender` e `team_squads.gender_category`.
 
 ## Regra de merge por reivindicação
+
+Nota normativa atual:
+
+- Reivindicação de histórico deve começar pela consolidação de `persons`, não apenas de `players`.
+- `source_person_id` representa a pessoa operacional criada pelo time.
+- `target_person_id` representa a pessoa real/canônica vinculada ao usuário autenticado.
+- O merge de `player` é subcaso esportivo: só acontece quando a origem operacional também possui identidade esportiva.
+- Diretoria, comissão e técnico por quadro pertencem ao eixo `person`/`team_member`, usando `team_members`, `team_squad_staff_assignments` e `team_squad_staff_frame_assignments`.
+- Atletas pertencem ao eixo esportivo por meio de `team_players`, `team_squad_players`, `team_squad_player_frame_assignments` e `team_squad_player_frame_positions`.
+- Depois da consolidação contextual do time, o `source_team_member` pode ser desativado/inutilizado, mas a operação precisa manter trilha auditável para eventual rollback.
 
 - Quando um usuário entra no app e é aprovado em um time que já possuía um atleta operacional correspondente, o sistema deve permitir vincular esse atleta operacional ao `player` canônico do usuário.
 - Nesse cenário:

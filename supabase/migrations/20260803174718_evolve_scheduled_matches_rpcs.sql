@@ -1,0 +1,3 @@
+-- Remote migration applied via Supabase MCP.
+-- The full reset-safe SQL for this agenda evolution is stored in:
+-- 20260803174625_evolve_scheduled_matches_schema_and_counterparts.sql

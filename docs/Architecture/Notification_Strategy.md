@@ -33,6 +33,18 @@ Definir a estratégia de notificações do FUTSTATS.
 4. Notificação não deve parecer spam.
 5. Times podem configurar lembretes padrão.
 
+## Implementacao push atual
+
+Atualizado em 2026-08-03:
+
+- O canal in-app continua sendo a fonte canonica em `public.notifications`.
+- O canal push usa `user_push_tokens`, `notification_push_outbox` e a Edge Function `process-notification-push`.
+- O app mobile registra token Expo com `upsert_my_push_token` depois do login.
+- `create_notification(...)` enfileira push de forma idempotente.
+- A Edge Function processa a outbox com service role, envia para Expo Push API usando `sound: default` e desativa tokens rejeitados como `DeviceNotRegistered`.
+- Push e efeito derivado: falha de Expo, rede ou token nao deve desfazer o fluxo principal.
+- A execucao automatica da Edge Function deve ser feita por Cron/Scheduled Function ou chamada server-side autorizada usando `PUSH_PROCESSOR_SECRET`.
+
 ## Canais
 
 - Push.

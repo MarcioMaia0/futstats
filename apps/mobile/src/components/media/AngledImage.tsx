@@ -1,5 +1,5 @@
-import { Ionicons } from '@expo/vector-icons';
 import type { ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Image,
   StyleSheet,
@@ -10,6 +10,8 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+
+const fallbackPlayerAthleteImage = require('../../assets/player-frames/fallback-player-athlete.png');
 
 type AngledImageTiltDirection = 'left' | 'right';
 
@@ -52,11 +54,16 @@ export function AngledImage({
   tiltDirection = 'right',
   width,
 }: AngledImageProps) {
+  const [didImageFail, setDidImageFail] = useState(false);
   const normalizedSkewDeg = Math.max(0, Math.abs(skewDeg));
   const signedSkewDeg = tiltDirection === 'right' ? -normalizedSkewDeg : normalizedSkewDeg;
-  const imageSource = source ?? (imageUri ? { uri: imageUri } : null);
+  const imageSource = didImageFail ? null : source ?? (imageUri ? { uri: imageUri } : null);
   const compensation = Math.ceil(Math.tan((normalizedSkewDeg * Math.PI) / 180) * height) + leftBorderWidth + rightBorderWidth;
   const imageWidth = width + compensation;
+
+  useEffect(() => {
+    setDidImageFail(false);
+  }, [imageUri, source]);
 
   return (
     <View
@@ -90,15 +97,14 @@ export function AngledImage({
       >
         {imageSource ? (
           <Image 
+            onError={() => setDidImageFail(true)}
             resizeMode={resizeMode} 
             source={imageSource} 
             style={[styles.image, imageStyle]} 
           />
         ) : (
           fallback ?? (
-            <View style={styles.fallback}>
-              <Ionicons color="rgba(255, 255, 255, 0.72)" name="person-outline" size={Math.min(width, height) * 0.42} />
-            </View>
+            <Image resizeMode={resizeMode} source={fallbackPlayerAthleteImage} style={[styles.image, imageStyle]} />
           )
         )}
       </View>

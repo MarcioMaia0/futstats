@@ -1,9 +1,9 @@
 ---
 title: Table Spec team_squad_players
 status: Draft
-version: 0.2.0
+version: 0.3.0
 owner: Product Architecture
-last_update: 2026-07-21
+last_update: 2026-07-28
 related_documents:
   - ../../API/Teams_API.md
   - ../../Frontend/Screens/Team_Roster.md
@@ -11,59 +11,59 @@ related_documents:
   - Table_Spec_team_players.md
   - Table_Spec_players.md
   - Table_Spec_persons.md
+  - Table_Spec_team_squad_player_frame_assignments.md
 ---
 
 # Table Spec team_squad_players
 
 ## Objetivo
 
-Documentar `vínculo do atleta com categoria operacional do time (team_squad_players)` em nível técnico.
+Documentar o vinculo do atleta com categoria operacional do time (`team_squad_players`) em nivel tecnico.
 
 ## Finalidade
 
-`team_squad_players` representa que um atleta oficial do time participa de uma categoria específica.
+`team_squad_players` representa que um atleta oficial do time participa de uma categoria especifica.
 
 Exemplo:
 
-- Bruno é um único `person`;
-- Bruno é um único `player`;
-- Bruno tem um vínculo oficial com o time em `team_players`;
-- Bruno pode ter vínculos em:
-  - Futsal Sub-15 Masculino;
-  - Futsal Sub-17 Masculino.
+- Bruno e um unico `person`;
+- Bruno e um unico `player`;
+- Bruno tem um vinculo oficial com o time em `team_players`;
+- Bruno pode ter vinculos em Futsal Sub-15 Masculino e Futsal Sub-17 Masculino.
 
-## O que `team_squad_players` é
+## O que e
 
-- vínculo operacional do atleta com uma categoria do time;
+- vinculo operacional do atleta com uma categoria do time;
 - ponte entre `team_players` e `team_squads`;
-- camada onde um mesmo jogador pode aparecer em várias categorias;
+- camada onde um mesmo jogador pode aparecer em varias categorias;
 - base para leitura de elenco por categoria.
 
-## O que `team_squad_players` não é
+## O que nao e
 
-- não é outro `player`;
-- não é outro `person`;
-- não substitui `team_players`;
-- não representa presença em jogo;
-- não representa participação efetiva em partida;
-- não guarda estatística bruta.
+- nao e outro `player`;
+- nao e outro `person`;
+- nao substitui `team_players`;
+- nao representa presenca em jogo;
+- nao representa participacao efetiva em partida;
+- nao guarda estatistica bruta;
+- nao e a fonte atual de posicoes por quadro.
 
 ## Regra estrutural principal
 
 Um jogador que atua no Sub-15 e no Sub-17 continua sendo o mesmo `person` e o mesmo `player`.
 
-A multiplicidade fica em `team_squad_players`, não em `players`.
+A multiplicidade fica em `team_squad_players`, nao em `players`.
 
-## Regra de gênero para atleta
+## Regra de genero para atleta
 
-`team_squad_players` é exclusivo para vínculo esportivo de atleta.
+`team_squad_players` e exclusivo para vinculo esportivo de atleta.
 
-Por isso, a categoria operacional vinculada deve ter gênero competitivo explícito:
+Por isso, a categoria operacional vinculada deve ter genero competitivo explicito:
 
 - `team_squads.gender_category = MALE`; ou
 - `team_squads.gender_category = FEMALE`.
 
-Não são aceitos para vínculo de atleta:
+Nao sao aceitos para vinculo de atleta:
 
 - `team_squads.gender_category = MIXED`;
 - `team_squads.gender_category = NOT_APPLICABLE`;
@@ -71,14 +71,14 @@ Não são aceitos para vínculo de atleta:
 - `persons.gender = NOT_INFORMED`;
 - `persons.gender is null`.
 
-Validação obrigatória:
+Validacao obrigatoria:
 
 - se `team_squads.gender_category = MALE`, a pessoa do atleta precisa ter `persons.gender = MALE`;
 - se `team_squads.gender_category = FEMALE`, a pessoa do atleta precisa ter `persons.gender = FEMALE`.
 
-Essa regra pertence ao vínculo esportivo competitivo. Ela não deve ser aplicada a comissão, diretoria ou presidência.
+Essa regra pertence ao vinculo esportivo competitivo. Ela nao deve ser aplicada a comissao, diretoria ou presidencia.
 
-## Estrutura física
+## Estrutura fisica
 
 - schema: `public`
 - nome da tabela: `team_squad_players`
@@ -86,15 +86,15 @@ Essa regra pertence ao vínculo esportivo competitivo. Ela não deve ser aplicad
 ## Campos
 
 - `id` (uuid, PK, default `gen_random_uuid()`)
-- `team_squad_id` (uuid, obrigatório, FK -> `team_squads.id`)
-- `team_player_id` (uuid, obrigatório, FK -> `team_players.id`)
-- `status` (enum `team_squad_player_status`, obrigatório, default `ACTIVE`)
+- `team_squad_id` (uuid, obrigatorio, FK -> `team_squads.id`)
+- `team_player_id` (uuid, obrigatorio, FK -> `team_players.id`)
+- `status` (enum `team_squad_player_status`, obrigatorio, default `ACTIVE`)
 - `joined_at` (timestamptz, nullable)
 - `left_at` (timestamptz, nullable)
 - `default_jersey_number` (smallint, nullable)
 - `created_by_user_id` (uuid, FK -> `users.id`, nullable)
-- `created_at` (timestamptz, obrigatório)
-- `updated_at` (timestamptz, obrigatório)
+- `created_at` (timestamptz, obrigatorio)
+- `updated_at` (timestamptz, obrigatorio)
 
 ## Enums
 
@@ -105,10 +105,10 @@ Essa regra pertence ao vínculo esportivo competitivo. Ela não deve ser aplicad
 - `LEFT`
 - `REMOVED`
 
-## Constraints e índices
+## Constraints e indices
 
 - `pk_team_squad_players`
-  - chave primária em `id`
+  - chave primaria em `id`
 - FK `team_squad_id -> team_squads.id`
   - `on delete cascade`
 - FK `team_player_id -> team_players.id`
@@ -118,9 +118,9 @@ Essa regra pertence ao vínculo esportivo competitivo. Ela não deve ser aplicad
 - `ck_team_squad_players_left_at_after_joined_at`
   - `left_at >= joined_at` quando ambos existirem
 - `ck_team_squad_players_default_jersey_number_positive`
-  - camisa padrão positiva quando informada
+  - camisa padrao positiva quando informada
 - `uq_team_squad_players_active_squad_player`
-  - único por `team_squad_id + team_player_id` quando `status = ACTIVE`
+  - unico por `team_squad_id + team_player_id` quando `status = ACTIVE`
 - `idx_team_squad_players_team_squad_id`
 - `idx_team_squad_players_team_player_id`
 - `idx_team_squad_players_status`
@@ -130,36 +130,51 @@ Essa regra pertence ao vínculo esportivo competitivo. Ela não deve ser aplicad
 `team_squad_players` deve garantir que:
 
 - a categoria pertence ao mesmo time do `team_player`;
-- não é possível vincular jogador de um time em categoria de outro time.
-- a categoria do atleta é `MALE` ou `FEMALE`;
-- o gênero canônico da pessoa do atleta coincide com o gênero da categoria.
+- nao e possivel vincular jogador de um time em categoria de outro time;
+- a categoria do atleta e `MALE` ou `FEMALE`;
+- o genero canonico da pessoa do atleta coincide com o genero da categoria.
 
-Na migration atual, isso é validado por trigger `ensure_team_squad_player_same_team()`.
+Na migration atual, isso e validado por trigger `ensure_team_squad_player_same_team()`.
 
-## Regras de negócio
+## Regras de negocio
 
 1. Um `team_player` pode estar em zero, uma ou mais categorias.
-2. Um `player` não deve ser duplicado para participar de mais de uma categoria.
-3. Um vínculo removido ou histórico pode coexistir com vínculo ativo futuro.
+2. Um `player` nao deve ser duplicado para participar de mais de uma categoria.
+3. Um vinculo removido ou historico pode coexistir com vinculo ativo futuro.
 4. Jogador sem categoria deve aparecer em leitura de elenco como "Sem categoria definida".
-5. Camisa padrão por categoria é opcional.
-6. Posição, quadro e titularidade podem variar por categoria, mas devem ficar em camadas próprias quando exigirem histórico ou regras específicas.
+5. `default_jersey_number` existe como referencia legada por categoria; para configuracao atual por quadro, usar `team_squad_player_frame_assignments.default_jersey_number`.
+6. Posicao, quadro e titularidade podem variar por categoria, mas devem ficar em camadas proprias quando exigirem historico ou regras especificas.
 
-## Relações
+## Uso atual no app
+
+O modal `Configurar integrante` da tela de elenco permite editar categorias do atleta, posicoes por quadro e numero de camisa por quadro.
+
+Persistencia:
+
+- leitura atual: `fetchTeamRoster` busca `team_squad_player_frame_assignments.default_jersey_number`;
+- fallback legado: `fetchTeamRoster` ainda pode usar `team_squad_players.default_jersey_number` quando o quadro ainda nao tem camisa propria;
+- escrita atual: RPC `save_team_roster_member_config(uuid, jsonb)` aceita `jersey_numbers_by_squad_frame`;
+- escrita na criacao rapida: RPC `create_team_roster_quick_person(uuid, jsonb)` aceita `sport_contexts[].default_jersey_number`;
+- escrita no aceite de solicitacao: RPC `approve_team_join_request(uuid, approved_membership_mode, jsonb)` aceita `sport_contexts[].default_jersey_number`;
+- cada chave de `jersey_numbers_by_squad_frame` representa um `team_squad_id`, e cada subchave representa `FIRST_FRAME` ou `SECOND_FRAME`;
+- o valor pode ser numero positivo ou `null` para limpar a camisa daquele quadro.
+
+## Relacoes
 
 - `team_squads.id -> team_squad_players.team_squad_id`
 - `team_players.id -> team_squad_players.team_player_id`
 - `players.id -> team_players.player_id`
 - `persons.id -> players.person_id`
+- `team_squad_players` e complementada por `team_squad_player_frame_assignments`
 
 ## Fluxos que usam
 
 - Team Roster
-- configuração de integrantes
-- criação rápida de jogador
-- aprovação de solicitação de entrada
-- agenda e jogos em evolução futura
+- configuracao de integrantes
+- criacao rapida de jogador
+- aprovacao de solicitacao de entrada
+- agenda e jogos em evolucao futura
 
 ## Resumo
 
-`team_squad_players` resolve a necessidade de um atleta participar de várias categorias sem duplicar sua identidade esportiva. O histórico individual continua consolidado no mesmo `player`; a leitura por categoria usa este vínculo operacional.
+`team_squad_players` resolve a necessidade de um atleta participar de varias categorias sem duplicar sua identidade esportiva. O historico individual continua consolidado no mesmo `player`; a leitura por categoria usa este vinculo operacional.

@@ -1,5 +1,6 @@
 import type { SportModality } from '../features/teams/services/teamService';
 import { getModalityLabel } from '../features/teams/config/teamOptions';
+import { MODALITY_POSITION_GROUP_COLORS, type ModalityPositionGroup } from './modalityPositionColors';
 
 export type ModalityPositionCode =
   | 'GOALKEEPER'
@@ -18,8 +19,6 @@ export type ModalityPositionCode =
   | 'SECOND_STRIKER'
   | 'CENTER_BACK'
   | 'STRIKER';
-
-export type ModalityPositionGroup = 'GOL' | 'DEFESA' | 'MEIO' | 'ATAQUE';
 
 export type ModalityPositionOption = {
   code: ModalityPositionCode;
@@ -85,4 +84,20 @@ export function getModalityPositionShortLabel(modality: SportModality, code: Mod
   return getModalityPositionOptions(modality).find((option) => option.code === code)?.shortLabel ?? code;
 }
 
+export function getModalityPositionSortOrderByShortLabel(modality: SportModality, shortLabel: string): number {
+  return getModalityPositionOptions(modality).find((option) => option.shortLabel === shortLabel)?.sortOrder ?? 999;
+}
+
+export function getModalityPositionGroupByShortLabel(
+  modality: SportModality,
+  shortLabel: string,
+): ModalityPositionGroup | null {
+  return getModalityPositionOptions(modality).find((option) => option.shortLabel === shortLabel)?.group ?? null;
+}
+
+export function getModalityPositionGroupColor(group: ModalityPositionGroup | null): string | null {
+  return group ? MODALITY_POSITION_GROUP_COLORS[group] : null;
+}
+
+export { MODALITY_POSITION_GROUP_COLORS, type ModalityPositionGroup };
 export { getModalityLabel };

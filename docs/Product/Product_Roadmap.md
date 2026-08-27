@@ -1,9 +1,9 @@
----
+﻿---
 title: Product Roadmap
 status: Draft
-version: 1.0.0
+version: 1.2.0
 owner: Product Architecture
-last_update: 2026-07-13
+last_update: 2026-08-25
 related_documents:
   - Product_Vision.md
   - Product_Principles.md
@@ -307,54 +307,87 @@ Permitir que o time organize jogos futuros, libere confirmação para integrante
 
 ### Entregas
 
-- Agendamento de jogo.
-- Tipo de jogo.
-- Organização.
-- Categoria etária.
-- Quantidade de quadros.
-- Adversário local ou global.
-- Local/quadra.
-- Status do agendamento.
-- `team_visibility_at`.
-- Divulgação opcional do jogo.
-- Confirmação de presença:
+- Schema e policies para `scheduled_matches`.
+- Schema e policies para `match_attendance_responses`.
+- Schema/policies para `local_opponents`, quando ainda nao existir como tabela operacional.
+- Criacao e edicao de agendamento de jogo.
+- Tipo de jogo, organizacao e categoria etaria.
+- Quantidade de quadros por compromisso (`match_frame_count`).
+- Quantidade de titulares herdavel (`starters_count`).
+- Adversario oficial do app ou adversario local privado do time.
+- Local/quadra formal ou snapshot manual do local.
+- Status do agendamento:
+  - `PLANNED`;
+  - `CONFIRMED_INTERNAL`;
+  - `RELEASED_TO_TEAM`;
+  - `CANCELLED`.
+- `team_visibility_at` para liberacao imediata ou programada.
+- Divulgacao opcional do jogo no app e em redes futuras.
+- Confirmacao de presenca:
   - `GOING`;
   - `MAYBE`;
   - `NOT_GOING`;
   - `GOING_NOT_PLAYING`.
-- Cobrança manual de presença.
-- Cobrança automática configurável.
-- Separação por quadro.
+- Resposta de presenca em nome de outro integrante por gestor.
+- Cobranca manual de presenca.
+- Cobranca automatica configuravel em fase posterior.
+- Leitura de presenca separada por quadro quando `match_frame_count = 2`, sem duplicar a resposta do integrante.
+- Ponte `create-match` para abrir partida operacional a partir do agendamento.
+- Fluxo inverso para derivar agenda a partir de partida criada sem agendamento previo.
 
-### Critério de avanço
+### Decisao de implementacao em 2026-08-01
 
-O time consegue ver próximos jogos, confirmar presença e preparar a escalação com base em presença e quadro.
+A evolucao de partida deve comecar pelo fluxo completo de agenda, nao por uma partida rapida isolada. `scheduled_matches` e `matches` sao agregados diferentes, mas devem nascer com vinculos corretos desde o primeiro pacote:
 
-## Fase 8: Escalação e Preparação da Partida
+- agenda normal cria `scheduled_matches` primeiro e abre `matches` depois por quadro;
+- jogo de ultima hora cria `matches` primeiro e deriva um `scheduled_match` vinculado depois;
+- `matches.scheduled_match_id` deve ser a ponte explicita quando houver agenda;
+- `scheduled_matches.origin_type` deve diferenciar `PLANNED` de `DERIVED_FROM_MATCH`;
+- `scheduled_matches.starters_count` deve ser herdado pela `match` e atualizado junto quando houver ajuste operacional;
+- presenca declarada pertence a `match_attendance_responses`, nao a `match_players`;
+- participacao real na partida pertence a `match_players`, nao a presenca.
+
+O modelo deve ser completo desde o desenho inicial, incluindo adversario local/global, local, quadros, titulares, visibilidade, presenca, abertura por quadro e fluxo inverso de partida rapida. A entrega pode ser faseada por UI/API para reduzir risco, mas sem criar um caminho paralelo que precise ser descartado depois.
+
+### CritÃ©rio de avanÃ§o
+
+O time consegue criar e gerenciar agenda completa, coletar presenca, abrir partida operacional por quadro e manter coerencia quando uma partida rapida nascer antes do agendamento.
+
+## Fase 8: EscalaÃ§Ã£o e PreparaÃ§Ã£o da Partida
 
 ### Objetivo
 
-Transformar agenda confirmada em partida operacional sem gerar registros órfãos.
+Transformar agenda confirmada em partida operacional sem gerar registros Ã³rfÃ£os. Esta fase parte da agenda completa da Fase 7, mas tambem deve aceitar `matches` criadas diretamente no fluxo de ultima hora.
 
 ### Entregas
 
-- Tela de escalação.
-- Confirmação do técnico.
-- Seleção de relacionados.
-- Confirmação de número da camisa.
-- Definição de goleiro.
+- Tela de escalaÃ§Ã£o.
+- ConfirmaÃ§Ã£o do tÃ©cnico.
+- SeleÃ§Ã£o de relacionados.
+- ConfirmaÃ§Ã£o de nÃºmero da camisa.
+- DefiniÃ§Ã£o de goleiro.
 - Titulares e reservas.
-- Ordem de sugestão por quadro e presença.
-- Adição de jogador atrasado ou avulso.
-- Persistência de:
+- Ordem de sugestÃ£o por quadro e presenÃ§a.
+- AdiÃ§Ã£o de jogador atrasado ou avulso.
+- PersistÃªncia de:
   - `matches`;
   - `match_players`;
   - `match_players_positions`;
   - `match_staff`.
+- Vinculo de `matches.scheduled_match_id` quando a partida vier da agenda.
+- Criacao de `scheduled_match` derivado quando a partida nascer pelo fluxo rapido sem agenda previa.
 
-### Critério de avanço
+### CritÃ©rio de avanÃ§o
 
-O técnico consegue montar a escalação real do quadro e salvar a partida pronta para iniciar.
+O tÃ©cnico consegue montar a escalaÃ§Ã£o real do quadro e salvar a partida pronta para iniciar, mantendo agenda e partida vinculadas de forma explicita.
+
+### Estado em 2026-08-25
+
+- Esta e a fase ativa do desenvolvimento.
+- A pre-selecao e a tela de titulares ja existem no app como superficies de UI.
+- A quadra, tokens de atletas, responsividade e cadastro rapido contextual ja estao em implementacao.
+- A persistencia final de `matches`, `match_players`, `match_players_positions` e `match_staff` ainda precisa ser conectada.
+- A validacao visual e funcional esta sendo feita com atalhos temporarios por URL e dados fakes locais.
 
 ## Fase 9: Operação Ao Vivo Casual
 
@@ -379,6 +412,12 @@ Permitir registrar o jogo com baixo atrito.
 ### Critério de avanço
 
 Um time consegue operar uma partida inteira registrando o essencial sem usar scout avançado.
+
+### Estado em 2026-08-25
+
+- `TeamMatchLiveScreen` foi iniciada como prototipo visual.
+- O header de placar, quadra, atletas titulares, grafico de pressao e botao de reservas existem como layout inicial.
+- Cronometro, score real, eventos, substituicoes e persistencia ainda nao estao implementados.
 
 ## Fase 10: Operação Ao Vivo Rica
 
@@ -444,6 +483,12 @@ Transformar eventos registrados em leitura visual útil durante a partida.
 ### Critério de avanço
 
 O técnico consegue entender pressão, participação e momento do jogo sem abrir relatório ou dashboard.
+
+### Estado em 2026-08-25
+
+- A tela ao vivo possui apenas preview visual local da timeline.
+- O schema conceitual de eventos ja existe em documentacao, mas ainda nao ha migration nova de `match_events` aplicada para esta etapa.
+- O proximo passo e montar um payload fake aderente ao contrato de eventos para validar layout, filtros e iconografia antes da persistencia real.
 
 ## Fase 12: Perfil do Atleta e Resenha Social
 

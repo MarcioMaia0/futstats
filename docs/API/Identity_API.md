@@ -1,9 +1,9 @@
 ---
 title: Identity API
 status: Draft
-version: 1.5.0
+version: 1.6.0
 owner: Product Architecture
-last_update: 2026-07-09
+last_update: 2026-07-30
 related_documents:
   - Auth_API.md
   - ../Domain/Identity.md
@@ -153,7 +153,7 @@ Retorna os papéis contextuais de time da pessoa autenticada e os vínculos mín
 - Endpoint exige sessão autenticada.
 - O retorno representa papéis contextuais de time da pessoa, não papéis esportivos.
 - No estado atual do produto, os valores válidos de `role` são `DIRECTOR`, `PRESIDENT` e `COMMITTEE`.
-- `PRESIDENT` tem o mesmo peso operacional de `DIRECTOR`; a diferença é de nomenclatura de negócio.
+- `PRESIDENT` representa a governança máxima do time; `DIRECTOR` representa gestão com escopo e permissões inferiores conforme as regras do produto.
 - `COMMITTEE` representa integrante interno do time sem gestão.
 - `granted_at` corresponde a `user_team_roles.created_at`.
 - `manageable_team_ids` é derivado apenas das linhas em `user_team_roles` com `DIRECTOR` ou `PRESIDENT`.
@@ -231,6 +231,51 @@ Atualiza os dados da presença da pessoa autenticada na plataforma em `public.us
 - `INVALID_AVATAR_URL`
 - `INVALID_CONTACT_PHONE`
 - `INVALID_REGION`
+
+### RPC implementada: `save_current_user_profile_settings(jsonb)`
+
+No app mobile atual, a tela `UserSettingsScreen` salva perfil proprio pela RPC Supabase `save_current_user_profile_settings(jsonb)`.
+
+Essa RPC cobre a edicao basica da identidade do usuario autenticado, cruzando dados de `persons`, `users` e avatar temporario em `media_assets`.
+
+#### Payload conceitual
+
+```json
+{
+  "full_name": "Marcio Maia",
+  "nickname": "Marcio",
+  "username": "marcio",
+  "gender": "MALE",
+  "birth_date": "1984-01-12",
+  "contact_phone": "+5511999999999",
+  "avatar_upload_token": "temporary-media-token"
+}
+```
+
+#### Persistencia
+
+- `public.persons.full_name`
+- `public.persons.nickname`
+- `public.persons.gender`
+- `public.persons.birth_date`
+- `public.persons.avatar_media_id`
+- `public.persons.search_name`
+- `public.users.username`
+- `public.users.display_name`
+- `public.users.contact_phone`
+- `public.users.avatar_url`
+- `public.media_assets`, quando houver avatar temporario a promover
+
+#### Regras
+
+- Exige usuario autenticado.
+- A pessoa destino e sempre a `person_id` do proprio `public.users` autenticado.
+- `birth_date` nao pode ser futura.
+- `gender` deve respeitar o enum canonico de pessoa.
+- `username` deve ser validado antes de persistir.
+- `avatar_upload_token`, quando enviado, precisa apontar para upload temporario valido do usuario autenticado.
+- A RPC recalcula `persons.search_name`.
+- A UI deve reidratar avatar/nome apos salvar para refletir a barra inferior e cards do usuario sem exigir reload.
 
 ## Regras
 

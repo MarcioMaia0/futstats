@@ -1,11 +1,13 @@
 ---
 title: Screen: Team Settings
 status: Draft
-version: 1.5.0
+version: 1.7.0
 owner: Product Architecture
-last_update: 2026-07-20
+last_update: 2026-08-05
 related_documents:
   - ../../Implementation/Database/Table_Spec_team_settings.md
+  - ../../Implementation/Database/Table_Spec_team_contacts.md
+  - ../../Implementation/Database/Table_Spec_team_contact_squads.md
   - ../../Implementation/Database/Table_Spec_team_social_connections.md
   - ../../Implementation/Database/Table_Spec_team_squads.md
   - ../../Implementation/Database/Table_Spec_team_squad_players.md
@@ -33,6 +35,7 @@ Permitir que pessoas com gestão do time configurem comportamento, identidade co
 - aparência do app com as cores do time;
 - modalidades e quantidade padrão de quadros por modalidade;
 - categorias operacionais do time;
+- contato do time;
 - quadra principal;
 - quadras do time;
 - comentários e reações;
@@ -92,6 +95,73 @@ Estado em 2026-07-20:
 - categorias são agrupadas visualmente por modalidade configurada no time;
 - a tela respeita as cores do tema do time;
 - salvar modalidades sincroniza categorias gerais padrão para modalidades ativas.
+
+Estado em 2026-08-05:
+
+- o container de categorias da secao Modalidades deve exibir o recorte completo por categoria e genero quando uma mesma categoria existir em mais de um genero;
+- exemplo esperado: `Sub-20 Masculino` e `Sub-20 Feminino`, em vez de apenas `Sub-20`.
+
+## Seção: Contato do time
+
+### Objetivo
+
+Permitir que a gestão cadastre pessoas responsáveis por contato operacional de jogo por contexto real do time.
+
+O contato pode ser:
+
+- pessoa/user já vinculado ao app;
+- pessoa operacional do time sem user;
+- contato externo/manual, sem `person_id` nem `user_id`.
+
+### Campos
+
+- nome do contato;
+- telefone/WhatsApp, obrigatório;
+- e-mail, opcional;
+- contextos de responsabilidade, persistidos por `team_squad_id`.
+
+### Regras de busca
+
+- O campo `Nome do contato` busca dentro da base do time.
+- A busca deve considerar nome completo, apelido, `persons.search_name`, username e display name do usuário.
+- Sugestões aparecem em container absoluto abaixo do campo.
+- Ao selecionar uma sugestão:
+  - se houver `user_id`, o front preenche telefone/e-mail disponíveis e permite edição;
+  - se não houver `user_id`, o front preenche nome/person;
+  - se nenhuma sugestão for selecionada, o cadastro permanece manual.
+
+### Regras de contexto inteligente
+
+O modal de contato usa a mesma logica conceitual da configuracao de tecnico, sem a parte de quadro:
+
+- os contextos sao derivados de `team_squads` ativos;
+- a UI apresenta botoes por contexto real do time, agrupados por modalidade quando necessario;
+- cada escolha corresponde diretamente a um ou mais `team_squad_id`;
+- nao gravar modalidade/categoria/genero como texto livre;
+- a selecao de squads e independente de quadro, porque contato responde pelo contexto do time, nao pela escala do jogo.
+
+O campo de telefone usa a mesma mascara/padrao da tela de criacao de login.
+
+### Card de listagem
+
+O card `Contato do time` em configurações:
+
+- lista contatos com `PersonAvatarSummary`;
+- mostra badges inteligentes de contexto;
+- usa `Todos os contextos` quando o contato cobre todos os squads ativos;
+- mostra apenas a modalidade quando o contato cobre todos os squads daquela modalidade;
+- mostra modalidade + categoria quando cobre todos os gêneros daquela categoria;
+- mostra modalidade + categoria + gênero apenas quando precisa diferenciar.
+
+### Status atual em 2026-08-05
+
+- O front local foi implementado em `TeamSettingsScreen`.
+- O service local `teamContactsService.ts` foi criado.
+- A migration `20260803207000_create_team_contacts.sql` foi aplicada remotamente via Supabase MCP.
+- O modal salva contatos reais por `save_team_contact`.
+- A busca visual usa `search_team_contact_candidates`.
+- A lista usa `get_team_contacts`.
+- Os botões circulares de adicionar da tela foram padronizados com componente local `AddCircleButton`.
 
 ## Seção: Aparência do app com as cores do time
 

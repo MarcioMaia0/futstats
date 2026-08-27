@@ -380,6 +380,7 @@ Casos de uso relevantes:
 - `CLOCK_RESUME`
 - `MATCH_END`
 - `SHOT`
+- `POSSESSION_CHANGE`
 - `GOAL`
 - `FOUL`
 - `PASS`
@@ -415,6 +416,14 @@ Casos de uso relevantes:
 
 - `DEFENSE`
   - pré-filtro semântico defensivo.
+
+### `match_event_type.POSSESSION_CHANGE`
+
+- representa troca factual de posse de bola;
+- deve ser usado como marcador temporal de intervalo: se um evento de posse do time A ocorre em `5:20` e o proximo evento de posse do adversario ocorre em `6:30`, entende-se que a posse sustentada do time A durou de `5:20` ate antes de `6:30`;
+- nao deve ser inferido automaticamente por chute, gol, defesa, falta ou qualquer outro evento tecnico;
+- nao aparece como ponto discreto no grafico `Ritmo do jogo`, mas alimenta a camada de area/posse;
+- pode usar o icone de posse em botoes de operacao, como futura troca rapida de posse.
 
 ### `event_completion_stage`
 

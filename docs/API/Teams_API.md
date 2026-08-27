@@ -3,7 +3,7 @@ title: Teams API
 status: Draft
 version: 1.5.0
 owner: Product Architecture
-last_update: 2026-07-20
+last_update: 2026-07-29
 related_documents:
   - ../Architecture/Media_Storage_Strategy.md
   - ./Scheduled_Matches_API.md
@@ -1167,7 +1167,17 @@ Aprova a solicitação e resolve, na mesma transação, a função inicial da pe
   - `PLAYER_PRESIDENT`
     - cria ou reativa vínculo esportivo
     - cria `user_team_roles.role = PRESIDENT`
-- Resolução de `player_link_resolution`:
+- Resolução de `person_link_resolution`:
+  - `CREATE_OR_REUSE_REQUESTER_PERSON`
+    - usa a `person` canonica do usuario solicitante como destino;
+    - nao vincula a uma pessoa operacional preexistente.
+  - `LINK_TO_EXISTING_TEAM_PERSON`
+    - `source_team_member_id` deve pertencer ao mesmo `team_id` da rota;
+    - a linha apontada deve representar uma pessoa operacional preexistente do time;
+    - o sistema deve garantir ou criar o `target_team_member_id` da pessoa solicitante no mesmo time;
+    - o sistema deve consolidar dados operacionais de pessoa, incluindo comissao, diretoria e tecnico por quadro, para o destino canonico;
+    - se a origem tambem possuir `team_player`, o sistema deve executar tambem a resolucao esportiva abaixo.
+- Resolução de `player_link_resolution` como subcaso esportivo:
   - `CREATE_OR_REUSE_REQUESTER_PLAYER`
     - garante que a `person` do usuário solicitante tenha um `player` canônico;
     - usa esse `player` como destino da aprovação.
@@ -1179,6 +1189,10 @@ Aprova a solicitação e resolve, na mesma transação, a função inicial da pe
     - o sistema deve garantir ou criar o `team_member` canônico da pessoa solicitante naquele time;
     - o sistema deve executar merge operacional da origem para o destino canônico.
 - O merge operacional deve:
+  - preservar a `person` canonica do usuario solicitante como destino;
+  - localizar o `source_team_member_id` quando houver pessoa operacional preexistente;
+  - localizar ou criar o `target_team_member_id` da pessoa solicitante no mesmo time;
+  - consolidar vinculos de `team_squad_staff_assignments` e `team_squad_staff_frame_assignments` em favor do `target_team_member_id`;
   - localizar o `source_team_member_id` vinculado ao `source_team_player_id`;
   - localizar ou criar o `target_team_member_id` da pessoa solicitante no mesmo time;
   - consolidar o vínculo esportivo oficial do time em favor do `target_team_member_id`;
@@ -1189,7 +1203,12 @@ Aprova a solicitação e resolve, na mesma transação, a função inicial da pe
   - reconstruir leituras derivadas do atleta ao final.
 - Tabelas operacionais que devem ser consideradas no merge esportivo e na consolidação contextual:
   - `team_members`, quando houver contexto operacional de origem no time
+  - `team_squad_staff_assignments`, para diretoria, comissao e presidencia por categoria
+  - `team_squad_staff_frame_assignments`, para tecnico por quadro
   - `team_players`
+  - `team_squad_players`
+  - `team_squad_player_frame_assignments`
+  - `team_squad_player_frame_positions`
   - `match_players`
   - `match_goals.player_id`
   - `match_goals.assist_player_id`

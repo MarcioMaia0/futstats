@@ -1,9 +1,9 @@
 ---
 title: Table Spec user_preferences
 status: Draft
-version: 2.0.0
+version: 2.1.0
 owner: Product Architecture
-last_update: 2026-07-10
+last_update: 2026-07-30
 related_documents:
   - Table_Spec_users.md
   - Table_Spec_persons.md
@@ -81,6 +81,42 @@ Esta tabela existe para sustentar:
 - `on delete`: `set null`
 - finalidade:
   - tema preferido da pessoa.
+
+### `theme_source_team_id`
+
+- tipo fisico: `uuid`
+- nulidade: `nullable`
+- FK: `teams.id`
+- `on update`: `cascade`
+- `on delete`: `set null`
+- finalidade:
+  - registrar qual time foi usado como referencia quando a pessoa copia um tema para o proprio perfil.
+  - nao altera permissao, vinculo ou contexto esportivo; e apenas metadado da origem visual.
+
+### Overrides pessoais de tema
+
+As colunas abaixo sao opcionais e representam ajustes pessoais sobre o tema-base definido por `preferred_theme_id`:
+
+- `ui_surface_base_color`
+- `ui_surface_card_color`
+- `ui_text_primary_color`
+- `ui_text_muted_color`
+- `ui_accent_primary_color`
+- `ui_accent_on_primary_color`
+- `ui_border_default_color`
+
+Regras:
+
+- tipo fisico: `text`
+- nulidade: `nullable`
+- formato esperado: hexadecimal normalizado pela aplicacao, como `#F2AD24`
+- finalidade:
+  - permitir personalizacao visual do perfil e telas pessoais do usuario sem criar um registro novo em `themes` para cada pessoa.
+  - manter `themes` como catalogo de temas globais/base.
+- persistencia:
+  - o app deve salvar esses campos pela RPC `save_current_user_theme_overrides(p_payload jsonb)`;
+  - a RPC cria a linha de `user_preferences` quando ela ainda nao existe e atualiza os overrides quando ja existe;
+  - o front nao deve depender de `upsert` direto na tabela para esse fluxo, pois RLS e inicializacao de preferencias podem variar por usuario.
 
 ### `profile_visibility`
 
@@ -173,6 +209,12 @@ Esta tabela existe para sustentar:
   - `on update cascade`
   - `on delete set null`
 
+- `fk_user_preferences_theme_source_team`
+  - coluna: `theme_source_team_id`
+  - referencia: `teams.id`
+  - `on update cascade`
+  - `on delete set null`
+
 ## Índices sugeridos
 
 - `idx_user_preferences_profile_visibility`
@@ -180,6 +222,10 @@ Esta tabela existe para sustentar:
 
 - `idx_user_preferences_preferred_language_mode`
   - colunas: `preferred_language_mode`
+
+- `idx_user_preferences_theme_source_team_id`
+  - colunas: `theme_source_team_id`
+  - parcial: apenas quando `theme_source_team_id is not null`
 
 ## Regras de negócio
 
@@ -193,6 +239,10 @@ Esta tabela existe para sustentar:
    - `PUBLIC`
 6. Se um `name_display_*` indicar `NICKNAME` ou `BOTH`, a resolução deve olhar para `persons.nickname`, não para `users`.
 7. Se a resolução não conseguir usar `persons.nickname` por ausência de dado válido ou inconsistência transitória, o sistema cai para `NAME`.
+8. `preferred_theme_id` define o tema-base pessoal.
+9. Overrides `ui_*` pessoais entram por cima do tema-base nas telas de perfil/configuracao do usuario.
+10. Quando a pessoa estiver dentro da experiencia de um time, os overrides do time prevalecem para preservar a identidade visual do time.
+11. Copiar tema de um time para o usuario grava as cores como overrides pessoais e pode gravar `theme_source_team_id` como referencia.
 
 ## Relações
 
@@ -242,6 +292,14 @@ Logo, qualquer leitura antiga baseada em `users.nickname` deve ser considerada i
 
 - `preferred_language_mode`
 - `preferred_theme_id`
+- `theme_source_team_id`
+- `ui_surface_base_color`
+- `ui_surface_card_color`
+- `ui_text_primary_color`
+- `ui_text_muted_color`
+- `ui_accent_primary_color`
+- `ui_accent_on_primary_color`
+- `ui_border_default_color`
 - `profile_visibility`
 - `name_display_public`
 - `name_display_followers`

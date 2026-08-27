@@ -3,7 +3,7 @@ title: Table Spec team_members
 status: Draft
 version: 2.1.0
 owner: Product Architecture
-last_update: 2026-07-20
+last_update: 2026-07-29
 related_documents:
   - Table_Spec_persons.md
   - Table_Spec_users.md
@@ -384,15 +384,20 @@ Fluxo:
 
 ## Regras de merge e claim
 
-`team_members` é peça crítica quando existe atleta operacional criado antes da entrada da pessoa real no app.
+`team_members` é peça crítica quando existe pessoa operacional criada antes da entrada da pessoa real no app.
 
-Se houver consolidação entre origem operacional e pessoa real:
+O claim principal deve ser entendido como consolidacao de `person` operacional para `person` real. O merge de `player` e uma subetapa quando essa pessoa operacional tambem possui identidade esportiva.
+
+Se houver consolidacao entre origem operacional e pessoa real:
 
 - localizar o `source_team_member_id`;
 - localizar ou criar o `target_team_member_id`;
 - reapontar histórico contextual que depende do integrante;
+- reapontar escopos de staff em `team_squad_staff_assignments`;
+- reapontar funcoes por quadro em `team_squad_staff_frame_assignments`;
 - impedir que a origem continue como duplicidade ativa;
-- depois da consolidação, a origem não precisa permanecer como registro operacional útil ativo.
+- se houver atleta, consolidar tambem `team_players`, `team_squad_players`, `team_squad_player_frame_assignments` e `team_squad_player_frame_positions`;
+- depois da consolidacao, a origem nao precisa permanecer como registro operacional util ativo, mas a operacao deve manter trilha auditavel e reversivel.
 
 ## O que não deve ficar em `team_members`
 

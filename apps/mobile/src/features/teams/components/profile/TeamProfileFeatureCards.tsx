@@ -2,131 +2,155 @@ import type { ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Image, Pressable, Text, View } from 'react-native';
 
-import { AngledImage } from '../../../../components/media/AngledImage';
+import { AppView } from '../../../../components/layout/AppPrimitives';
 import type { TeamExperienceTheme } from '../../../../theme/teamExperienceTheme';
+import { ScheduledMatchSummary, type ScheduledMatchSummaryItem } from '../schedule/ScheduledMatchSummary';
+import type { TeamSquad } from '../../services/teamService';
 import { AGENDA_ITEMS, FEATURED_PLAYERS, hookProps, type IoniconName } from './teamProfileUtils';
 
 type TeamProfileFeatureCardsProps = {
-  contentCardWidth: number | '100%';
+  canShowPreMatch?: boolean;
+  configuredFrameCountForContext?: 1 | 2 | null;
+  configuredSquads?: TeamSquad[];
   crestUri?: string | null;
   experienceTheme: TeamExperienceTheme;
   isCompact: boolean;
+  nextMatchSummaryItem?: ScheduledMatchSummaryItem | null;
+  onOpenSchedule?: () => void;
+  onPreMatchPress?: () => void;
   teamName: string;
 };
 
 export function TeamProfileFeatureCards({
-  contentCardWidth,
+  canShowPreMatch = false,
+  configuredFrameCountForContext = null,
+  configuredSquads = [],
   crestUri,
   experienceTheme,
   isCompact,
+  nextMatchSummaryItem = null,
+  onOpenSchedule,
+  onPreMatchPress,
   teamName,
 }: TeamProfileFeatureCardsProps) {
   return (
-    <View className="flex-row flex-wrap gap-4" {...hookProps('team-profile-container-cards-grid')}>
-      <NextMatchCard
-        contentCardWidth={contentCardWidth}
-        crestUri={crestUri}
-        experienceTheme={experienceTheme}
-        isCompact={isCompact}
-      />
-      <LatestPostCard
-        contentCardWidth={contentCardWidth}
-        crestUri={crestUri}
-        experienceTheme={experienceTheme}
-        isCompact={isCompact}
-        teamName={teamName}
-      />
-      <FeaturedPlayersCard contentCardWidth={contentCardWidth} experienceTheme={experienceTheme} isCompact={isCompact} />
-      <AgendaCard contentCardWidth={contentCardWidth} experienceTheme={experienceTheme} isCompact={isCompact} />
-    </View>
+    <AppView
+      className="w-full"
+      gap={16}
+      grid={{ base: 1, md: 2 }}
+      {...hookProps('team-profile-container-cards-grid')}
+    >
+      <AppView span={{ base: 1, md: 1}} {...hookProps('team-profile-container-grid-item-next-match')}>
+        <NextMatchCard
+          canShowPreMatch={canShowPreMatch}
+          configuredFrameCountForContext={configuredFrameCountForContext}
+          configuredSquads={configuredSquads}
+          crestUri={crestUri}
+          experienceTheme={experienceTheme}
+          isCompact={isCompact}
+          nextMatchSummaryItem={nextMatchSummaryItem}
+          onOpenSchedule={onOpenSchedule}
+          onPreMatchPress={onPreMatchPress}
+          teamName={teamName}
+        />
+      </AppView>
+      <AppView span={{ base: 1, md: 1}} {...hookProps('team-profile-container-grid-item-latest-post')}>
+        <LatestPostCard crestUri={crestUri} experienceTheme={experienceTheme} isCompact={isCompact} teamName={teamName} />
+      </AppView>
+      <AppView span={{ base: 1, md: 1}} {...hookProps('team-profile-container-grid-item-featured-players')}>
+        <FeaturedPlayersCard experienceTheme={experienceTheme} isCompact={isCompact} />
+      </AppView>
+      <AppView span={{ base: 1, md: 1}} {...hookProps('team-profile-container-grid-item-agenda')}>
+        <AgendaCard experienceTheme={experienceTheme} isCompact={isCompact} onOpenSchedule={onOpenSchedule} />
+      </AppView>
+    </AppView>
   );
 }
 
 function NextMatchCard({
-  contentCardWidth,
+  canShowPreMatch,
+  configuredFrameCountForContext,
+  configuredSquads,
   crestUri,
   experienceTheme,
   isCompact,
+  nextMatchSummaryItem,
+  onOpenSchedule,
+  onPreMatchPress,
+  teamName,
 }: {
-  contentCardWidth: number | '100%';
+  canShowPreMatch: boolean;
+  configuredFrameCountForContext?: 1 | 2 | null;
+  configuredSquads: TeamSquad[];
   crestUri?: string | null;
   experienceTheme: TeamExperienceTheme;
   isCompact: boolean;
+  nextMatchSummaryItem?: ScheduledMatchSummaryItem | null;
+  onOpenSchedule?: () => void;
+  onPreMatchPress?: () => void;
+  teamName: string;
 }) {
   return (
     <FeatureCard
       actionLabel="Ver detalhes"
       actionStyle="primary"
-      contentCardWidth={contentCardWidth}
       experienceTheme={experienceTheme}
       isCompact={isCompact}
+      onActionPress={onOpenSchedule}
       title="Próximo jogo"
       titleIcon="trophy-outline"
       {...hookProps('team-profile-card-next-match')}
     >
-      <View className="flex-row items-center justify-between">
-        <Text className="text-xs uppercase leading-4" style={{ color: experienceTheme.textMuted }}>
-          Primeiro desafio
-        </Text>
-        <Text className="text-xs leading-4" style={{ color: experienceTheme.accentPrimary }}>
-          A definir
-        </Text>
-      </View>
-
-      <View className="flex-row items-center justify-between">
-        <AngledImage
-          backgroundColor={experienceTheme.surfaceBase}
-          fallback={<Ionicons color={experienceTheme.accentPrimary} name="shield-outline" size={isCompact ? 100 : 120} />}
-          height={isCompact ? 100 : 120}
-          imageUri={crestUri}
-          leftBorderColor={experienceTheme.accentPrimary}
-          leftBorderWidth={isCompact ? 3 : 4}
-          resizeMode="contain"
-          rightBorderColor={experienceTheme.accentPrimary}
-          rightBorderWidth={isCompact ? 3 : 4}
-          skewDeg={9}
-          testID="team-profile-card-next-match-home-crest"
-          tiltDirection="left"
-          width={isCompact ? 100 : 120}
+      {nextMatchSummaryItem ? (
+        <ScheduledMatchSummary
+          context={{
+            configuredFrameCountForContext,
+            configuredModalities: configuredSquads.map((squad) => squad.modality),
+            configuredSquads,
+          }}
+          display={{ attendance: false }}
+          hookPrefix="team-profile-next-match-summary"
+          item={nextMatchSummaryItem}
+          matchupImageSize={108}
+          theme={experienceTheme}
+          variant="compact"
         />
-        <Text
-          className={isCompact ? 'font-slab text-[28px] leading-[30px] uppercase' : 'font-slab text-[38px] leading-10 uppercase'}
-          style={{ color: experienceTheme.textPrimary }}
+      ) : (
+        <View
+          className="min-h-[168px] items-center justify-center rounded-lg px-4"
+          style={{ backgroundColor: experienceTheme.surfaceBase }}
+          {...hookProps('team-profile-card-next-match-empty')}
         >
-          X
-        </Text>
-        <AngledImage
-          backgroundColor={experienceTheme.surfaceBase}
-          fallback={<Ionicons color={experienceTheme.accentPrimary} name="shield-outline" size={isCompact ? 80 : 100} />}
-          height={isCompact ? 100 : 120}
-          leftBorderColor={experienceTheme.borderDefault}
-          leftBorderWidth={isCompact ? 3 : 4}
-          rightBorderColor={experienceTheme.borderDefault}
-          rightBorderWidth={isCompact ? 3 : 4}
-          skewDeg={9}
-          testID="team-profile-card-next-match-away-crest"
-          tiltDirection="right"
-          width={isCompact ? 100 : 120}
-        />
-      </View>
-
-      <View className="gap-2">
-        <Text className="text-base leading-5" style={{ color: experienceTheme.textPrimary }}>
-          Defina adversário, data e local para abrir a agenda do time.
-        </Text>
-      </View>
+          <Ionicons color={experienceTheme.accentPrimary} name="calendar-clear-outline" size={32} />
+          <Text className="mt-2 text-center text-xl font-bold leading-6" style={{ color: experienceTheme.textPrimary }}>
+            Nenhum jogo agendado
+          </Text>
+        </View>
+      )}
+      {canShowPreMatch ? (
+        <Pressable
+          accessibilityRole="button"
+          className="min-h-12 flex-row items-center justify-center gap-[10px] rounded-lg px-[14px]"
+          onPress={onPreMatchPress ?? onOpenSchedule}
+          style={{ backgroundColor: experienceTheme.accentPrimary }}
+          {...hookProps('team-profile-card-next-match-button-pre-match')}
+        >
+          <Ionicons color={experienceTheme.accentOnPrimary} name="play-circle-outline" size={18} />
+          <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
+            Pré-jogo
+          </Text>
+        </Pressable>
+      ) : null}
     </FeatureCard>
   );
 }
 
 function LatestPostCard({
-  contentCardWidth,
   crestUri,
   experienceTheme,
   isCompact,
   teamName,
 }: {
-  contentCardWidth: number | '100%';
   crestUri?: string | null;
   experienceTheme: TeamExperienceTheme;
   isCompact: boolean;
@@ -134,7 +158,6 @@ function LatestPostCard({
 }) {
   return (
     <FeatureCard
-      contentCardWidth={contentCardWidth}
       experienceTheme={experienceTheme}
       isCompact={isCompact}
       title="Última publicação"
@@ -190,17 +213,14 @@ function LatestPostCard({
 }
 
 function FeaturedPlayersCard({
-  contentCardWidth,
   experienceTheme,
   isCompact,
 }: {
-  contentCardWidth: number | '100%';
   experienceTheme: TeamExperienceTheme;
   isCompact: boolean;
 }) {
   return (
     <FeatureCard
-      contentCardWidth={contentCardWidth}
       experienceTheme={experienceTheme}
       isCompact={isCompact}
       title="Elenco em destaque"
@@ -296,19 +316,19 @@ function FeaturedPlayerRow({
 }
 
 function AgendaCard({
-  contentCardWidth,
   experienceTheme,
   isCompact,
+  onOpenSchedule,
 }: {
-  contentCardWidth: number | '100%';
   experienceTheme: TeamExperienceTheme;
   isCompact: boolean;
+  onOpenSchedule?: () => void;
 }) {
   return (
     <FeatureCard
-      contentCardWidth={contentCardWidth}
       experienceTheme={experienceTheme}
       isCompact={isCompact}
+      onActionPress={onOpenSchedule}
       title="Agenda"
       titleIcon="calendar-outline"
       {...hookProps('team-profile-card-agenda')}
@@ -318,11 +338,11 @@ function AgendaCard({
           <AgendaItem experienceTheme={experienceTheme} index={index} item={item} key={`${item.month}-${item.date}`} />
         ))}
       </View>
-      <View className="flex-row items-center justify-end">
+      <Pressable accessibilityRole="button" className="flex-row items-center justify-end" onPress={onOpenSchedule}>
         <Text className="text-xs leading-3" style={{ color: experienceTheme.textMuted }}>
           Ver agenda
         </Text>
-      </View>
+      </Pressable>
     </FeatureCard>
   );
 }
@@ -371,9 +391,9 @@ function FeatureCard({
   actionLabel,
   actionStyle,
   children,
-  contentCardWidth,
   experienceTheme,
   isCompact,
+  onActionPress,
   title,
   titleIcon,
   ...props
@@ -381,9 +401,9 @@ function FeatureCard({
   actionLabel?: string;
   actionStyle?: 'primary';
   children: ReactNode;
-  contentCardWidth: number | '100%';
   experienceTheme: TeamExperienceTheme;
   isCompact: boolean;
+  onActionPress?: () => void;
   title: string;
   titleIcon?: IoniconName;
   nativeID?: string;
@@ -391,40 +411,43 @@ function FeatureCard({
 }) {
   return (
     <View
-      className={isCompact ? 'min-h-[252px] gap-[14px] rounded-xl p-[14px]' : 'min-h-[286px] gap-[14px] rounded-xl p-[18px]'}
+      className={isCompact ? 'min-h-[252px] gap-4 rounded-xl p-[14px] h-full justify-between' : 'min-h-[286px] gap-[14px] rounded-xl p-[18px] h-full justify-between'}
       style={{
         backgroundColor: experienceTheme.surfaceCard,
         borderColor: experienceTheme.borderDefault,
         borderWidth: 1,
-        width: contentCardWidth,
+        width: '100%',
       }}
       {...props}
     >
-      <View className="min-w-0 flex-row gap-2 items-center">
-        {titleIcon ? (
-          <Ionicons
-            color={experienceTheme.accentPrimary}
-            name={titleIcon}
-            size={isCompact ? 22 : 26}
-            //style={{ marginTop: isCompact ? 2 : 4 }}
-          />
-        ) : null}
-        <Text
-          className={
-            isCompact
-              ? 'min-w-0 flex-1 flex-wrap font-slab text-3xl uppercase'
-              : 'min-w-0 flex-1 flex-wrap font-slab text-[30px] uppercase'
-          }
-          style={{ color: experienceTheme.accentPrimary }}
-        >
-          {title}
-        </Text>
+      <View className="min-w-0 gap-4">
+        <View className="min-w-0 flex-row gap-2 items-center">
+          {titleIcon ? (
+            <Ionicons
+              color={experienceTheme.accentPrimary}
+              name={titleIcon}
+              size={isCompact ? 22 : 26}
+              //style={{ marginTop: isCompact ? 2 : 4 }}
+            />
+          ) : null}
+          <Text
+            className={
+              isCompact
+                ? 'min-w-0 flex-1 flex-wrap font-slab text-3xl uppercase'
+                : 'min-w-0 flex-1 flex-wrap font-slab text-[30px] uppercase'
+            }
+            style={{ color: experienceTheme.accentPrimary }}
+          >
+            {title}
+          </Text>
+        </View>
+        {children}
       </View>
-      {children}
       {actionLabel && actionStyle === 'primary' ? (
         <Pressable
           accessibilityRole="button"
           className="min-h-12 flex-row items-center justify-center gap-[10px] rounded-lg px-[14px]"
+          onPress={onActionPress}
           style={{ backgroundColor: experienceTheme.accentPrimary }}
         >
           <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>

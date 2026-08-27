@@ -13,6 +13,8 @@ export type PlaceDetails = {
   addressDistrict: string;
   addressLine: string;
   addressNumber: string;
+  latitude: number | null;
+  longitude: number | null;
   name: string;
   postalCode: string;
   regionCity: string;
@@ -40,6 +42,7 @@ type GoogleMapsNamespace = {
         displayName?: string;
         fetchFields: (request: { fields: string[] }) => Promise<void>;
         formattedAddress?: string;
+        location?: GoogleMapsLatLng;
       };
       AutocompleteSuggestion: {
         fetchAutocompleteSuggestions: (request: Record<string, unknown>) => Promise<{
@@ -64,6 +67,11 @@ type GoogleMapsNamespace = {
   };
 };
 
+type GoogleMapsLatLng = {
+  lat?: number | (() => number);
+  lng?: number | (() => number);
+};
+
 const AUTOCOMPLETE_ENDPOINT = 'https://places.googleapis.com/v1/places:autocomplete';
 const PLACE_DETAILS_ENDPOINT = 'https://places.googleapis.com/v1/places';
 const GOOGLE_MAPS_CALLBACK_NAME = '__futstatsGoogleMapsReady';
@@ -79,8 +87,63 @@ const webPlacePredictionStore = new Map<
 >();
 
 export async function searchVenuePredictions(query: string) {
+  return searchPlacePredictions(query);
+}
+
+export async function searchRegionPredictions(query: string) {
+  return searchPlacePredictions(query, {
+    includedPrimaryTypes: ['(regions)'],
+  });
+}
+
+export async function searchDistrictPredictions({
+  city,
+  district,
+  state,
+}: {
+  city: string;
+  district: string;
+  state: string;
+}) {
+  const trimmedDistrict = district.trim();
+  const normalizedDistrict = normalizeSearchText(trimmedDistrict);
+
+  if (normalizedDistrict.length < 3) {
+    return [];
+  }
+
+  const queryVariants = [
+    `${trimmedDistrict}, ${city}, ${state}, Brasil`,
+    `Cidade ${trimmedDistrict}, ${city}, ${state}, Brasil`,
+    `${trimmedDistrict} bairro, ${city}, ${state}, Brasil`,
+  ];
+  const predictionsByPlaceId = new Map<string, PlacePrediction>();
+
+  for (const query of queryVariants) {
+    const predictions = await searchRegionPredictions(query);
+
+    predictions
+      .filter((prediction) => isDistrictPredictionMatch(prediction, normalizedDistrict))
+      .forEach((prediction) => {
+        predictionsByPlaceId.set(prediction.placeId, prediction);
+      });
+
+    if (predictionsByPlaceId.size >= 5) {
+      break;
+    }
+  }
+
+  return Array.from(predictionsByPlaceId.values()).slice(0, 5);
+}
+
+async function searchPlacePredictions(
+  query: string,
+  options: {
+    includedPrimaryTypes?: string[];
+  } = {},
+) {
   if (!env.googleMapsApiKey) {
-    throw new Error('A chave do Google Maps não está configurada.');
+    throw new Error('A chave do Google Maps nao esta configurada.');
   }
 
   const trimmedQuery = query.trim();
@@ -89,10 +152,10 @@ export async function searchVenuePredictions(query: string) {
   }
 
   if (Platform.OS === 'web') {
-    return searchVenuePredictionsOnWeb(trimmedQuery);
+    return searchVenuePredictionsOnWeb(trimmedQuery, options);
   }
 
-  return searchVenuePredictionsByHttp(trimmedQuery);
+  return searchVenuePredictionsByHttp(trimmedQuery, options);
 }
 
 export async function fetchVenueDetails(placeId: string): Promise<PlaceDetails> {
@@ -107,7 +170,12 @@ export async function fetchVenueDetails(placeId: string): Promise<PlaceDetails> 
   return fetchVenueDetailsByHttp(placeId);
 }
 
-async function searchVenuePredictionsOnWeb(query: string) {
+async function searchVenuePredictionsOnWeb(
+  query: string,
+  options: {
+    includedPrimaryTypes?: string[];
+  },
+) {
   const google = await ensureGoogleMapsPlacesLibrary();
 
   if (!webAutocompleteSessionToken) {
@@ -115,6 +183,7 @@ async function searchVenuePredictionsOnWeb(query: string) {
   }
 
   const response = await google.maps.places.AutocompleteSuggestion.fetchAutocompleteSuggestions({
+    ...(options.includedPrimaryTypes ? { includedPrimaryTypes: options.includedPrimaryTypes } : {}),
     includedRegionCodes: ['BR'],
     input: query,
     language: 'pt-BR',
@@ -150,7 +219,7 @@ async function fetchVenueDetailsOnWeb(placeId: string) {
   );
 
   await place.fetchFields({
-    fields: ['addressComponents', 'displayName', 'formattedAddress'],
+    fields: ['addressComponents', 'displayName', 'formattedAddress', 'location'],
   });
 
   const normalizedComponents: MapsAddressComponent[] = (place.addressComponents ?? []).map((component) => ({
@@ -163,12 +232,20 @@ async function fetchVenueDetailsOnWeb(placeId: string) {
     normalizedComponents,
     place.formattedAddress ?? '',
     place.displayName ?? '',
+    getLatLngCoordinate(place.location, 'lat'),
+    getLatLngCoordinate(place.location, 'lng'),
   );
 }
 
-async function searchVenuePredictionsByHttp(query: string) {
+async function searchVenuePredictionsByHttp(
+  query: string,
+  options: {
+    includedPrimaryTypes?: string[];
+  },
+) {
   const response = await fetch(AUTOCOMPLETE_ENDPOINT, {
     body: JSON.stringify({
+      ...(options.includedPrimaryTypes ? { includedPrimaryTypes: options.includedPrimaryTypes } : {}),
       includedRegionCodes: ['BR'],
       input: query,
     }),
@@ -218,7 +295,7 @@ async function fetchVenueDetailsByHttp(placeId: string) {
   const response = await fetch(`https://places.googleapis.com/v1/${placePath}`, {
     headers: {
       'X-Goog-Api-Key': env.googleMapsApiKey ?? '',
-      'X-Goog-FieldMask': 'addressComponents,formattedAddress,displayName',
+      'X-Goog-FieldMask': 'addressComponents,formattedAddress,displayName,location',
     },
     method: 'GET',
   });
@@ -237,6 +314,10 @@ async function fetchVenueDetailsByHttp(placeId: string) {
       text?: string;
     };
     formattedAddress?: string;
+    location?: {
+      latitude?: number;
+      longitude?: number;
+    };
   };
 
   const normalizedComponents: MapsAddressComponent[] = (payload.addressComponents ?? []).map((component) => ({
@@ -249,6 +330,8 @@ async function fetchVenueDetailsByHttp(placeId: string) {
     normalizedComponents,
     payload.formattedAddress ?? '',
     payload.displayName?.text ?? '',
+    payload.location?.latitude ?? null,
+    payload.location?.longitude ?? null,
   );
 }
 
@@ -256,6 +339,8 @@ function mapVenueDetailsFromComponents(
   addressComponents: MapsAddressComponent[],
   formattedAddress: string,
   placeName: string,
+  latitude: number | null = null,
+  longitude: number | null = null,
 ): PlaceDetails {
   const route = getAddressComponent(addressComponents, 'route');
   const streetNumber = getAddressComponent(addressComponents, 'street_number');
@@ -275,12 +360,39 @@ function mapVenueDetailsFromComponents(
     addressDistrict: neighborhood,
     addressLine: route || formattedAddress || '',
     addressNumber: streetNumber,
+    latitude,
+    longitude,
     name: placeName.trim(),
     postalCode,
     regionCity: city,
     regionState: state,
     regionZone: neighborhood,
   };
+}
+
+function getLatLngCoordinate(location: GoogleMapsLatLng | undefined, key: keyof GoogleMapsLatLng) {
+  const value = location?.[key];
+
+  if (typeof value === 'function') {
+    return value();
+  }
+
+  return typeof value === 'number' ? value : null;
+}
+
+function isDistrictPredictionMatch(prediction: PlacePrediction, normalizedDistrict: string) {
+  const primaryText = normalizeSearchText(prediction.primaryText);
+  const description = normalizeSearchText(prediction.description);
+
+  return primaryText.includes(normalizedDistrict) || description.includes(normalizedDistrict);
+}
+
+function normalizeSearchText(value: string) {
+  return value
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
 }
 
 function getAddressComponent(components: MapsAddressComponent[], type: string) {

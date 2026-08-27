@@ -1,15 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import { ContextFilterSelect, type OptionSelectItem } from '../../../components/inputs/ContextFilterSelect';
 import { ThemedTextureBackground } from '../../../components/layout/ThemedTextureBackground';
+import { useDashboardShell } from '../../../components/layout/useDashboardShell';
 import { BackCircleButton } from '../../../components/navigation/BackCircleButton';
-import { TeamExperienceBottomBar } from '../../../components/navigation/TeamExperienceBottomBar';
+import { AppBottomBar } from '../../../components/navigation/AppBottomBar';
 import { TeamProfileFeatureCards } from '../components/profile/TeamProfileFeatureCards';
 import { TeamProfileCollapsibleLayout } from '../components/profile/TeamProfileCollapsibleLayout';
 import { TeamProfileHero } from '../components/profile/TeamProfileHero';
 import { TeamProfileQuickActions } from '../components/profile/TeamProfileQuickActions';
+import type { ScheduledMatchSummaryItem } from '../components/schedule/ScheduledMatchSummary';
 import { TeamProfileSummaryCard } from '../components/profile/TeamProfileSummaryCard';
 import {
   buildSummaryStats,
@@ -31,6 +33,8 @@ import {
   type TeamExperienceThemeOverrides,
   type UserThemePreferenceKey,
 } from '../../../theme/teamExperienceTheme';
+import { fetchTeamScheduledMatches, type TeamScheduleItem } from '../services/teamScheduleService';
+import { fetchTeamRoster, type TeamRosterMember } from '../services/teamRosterService';
 import type { TeamSummary } from '../services/teamService';
 import {
   fetchTeamSquads,
@@ -42,15 +46,25 @@ import {
   type TeamSquadGenderCategory,
   type TeamViewPreference,
 } from '../services/teamService';
+import { canShowMatchOperationEntryPoint } from '../utils/matchOperationEntryPoint';
 
 type TeamProfileScreenProps = {
+  canManageTeam?: boolean;
+  currentUserPersonId?: string | null;
   hasUnreadNotifications?: boolean;
+  isCurrentUserAppAdmin?: boolean;
   themeOverrides?: TeamExperienceThemeOverrides | null;
   onBack?: () => void;
   onOpenIconPreview?: () => void;
   onOpenNotifications?: () => void;
   onOpenRoster?: () => void;
+  onOpenSchedule?: () => void;
+  onOpenSearch?: () => void;
   onOpenSettings?: () => void;
+  isProfileMenuOpen?: boolean;
+  onCloseProfileMenu?: () => void;
+  onLogoutPress?: () => void;
+  onOpenProfilePress?: () => void;
   onProfilePress?: () => void;
   preferredThemeKey?: UserThemePreferenceKey | null;
   profileAvatarUrl?: string | null;
@@ -89,31 +103,37 @@ type TeamProfileFilterCapacity = {
 };
 
 export function TeamProfileScreen({
+  canManageTeam = false,
+  currentUserPersonId = null,
   hasUnreadNotifications = false,
+  isCurrentUserAppAdmin = false,
   onBack,
   onOpenIconPreview,
   onOpenNotifications,
   onOpenRoster,
+  onOpenSchedule,
+  onOpenSearch,
   onOpenSettings,
+  isProfileMenuOpen = false,
+  onCloseProfileMenu,
+  onLogoutPress,
+  onOpenProfilePress,
   onProfilePress,
   preferredThemeKey = null,
   profileAvatarUrl = null,
   team,
   themeOverrides = null,
 }: TeamProfileScreenProps) {
-  const { width } = useWindowDimensions();
-  const isCompact = width < 520;
+  const { width, isCompact, pageHorizontalPadding, shellWidth } = useDashboardShell();
   const shouldBreakSummaryRows = width <= 768;
-  const shouldStackContentCards = width <= 768;
-  const pageHorizontalPadding = isCompact ? 14 : 18;
-  const shellWidth = Math.min(width - pageHorizontalPadding * 2, 920);
-  const contentCardWidth: number | '100%' = shouldStackContentCards ? '100%' : (shellWidth - 16) / 2;
   const crestSize = isCompact ? 136 : 224;
   const crestUri = team.crest_url;
   const cityStateLabel = [team.region_city, team.region_state].filter(Boolean).join(', ');
   const zoneLabel = team.region_zone?.trim() || 'Zona em definição';
   const foundedLabel = formatFoundedLabel(team);
   const [summaryFilter, setSummaryFilter] = useState<SummaryFilterKey>('start');
+  const [nextScheduleMatch, setNextScheduleMatch] = useState<TeamScheduleItem | null>(null);
+  const [rosterMembers, setRosterMembers] = useState<TeamRosterMember[]>([]);
   const [teamSquads, setTeamSquads] = useState<TeamSquad[]>([]);
   const [contextSelection, setContextSelection] = useState<TeamProfileContextSelection>({
     ageCategory: null,
@@ -142,6 +162,27 @@ export function TeamProfileScreen({
   );
   const summary = useMemo(() => buildSummaryStats(filteredMatches), [filteredMatches]);
   const activeTeamSquads = useMemo(() => teamSquads.filter((squad) => squad.status === 'ACTIVE'), [teamSquads]);
+  const nextScheduleMatchSquad = useMemo(
+    () => (nextScheduleMatch ? findTeamProfileScheduleSquad(nextScheduleMatch, activeTeamSquads) : null),
+    [activeTeamSquads, nextScheduleMatch],
+  );
+  const nextMatchSummaryItem = useMemo(
+    () => (nextScheduleMatch ? buildTeamProfileScheduledMatchSummaryItem(nextScheduleMatch, team) : null),
+    [nextScheduleMatch, team],
+  );
+  const canShowNextMatchOperationEntryPoint = nextScheduleMatch
+    ? canShowMatchOperationEntryPoint({
+        canManageTeam,
+        currentUserPersonId,
+        frameCount: nextScheduleMatch.frameCount,
+        isCurrentUserAppAdmin,
+        matchDate: nextScheduleMatch.matchDate,
+        modality: nextScheduleMatch.modality,
+        rosterMembers,
+        selectedSquadId: nextScheduleMatchSquad?.id ?? null,
+        squads: activeTeamSquads,
+      })
+    : false;
   const visibleContextFilters = useMemo(
     () => buildTeamProfileContextFilters(activeTeamSquads, contextSelection),
     [activeTeamSquads, contextSelection],
@@ -189,9 +230,11 @@ export function TeamProfileScreen({
 
     async function loadTeamContext() {
       try {
-        const [squads, preference] = await Promise.all([
+        const [squads, preference, scheduleItems, nextRosterMembers] = await Promise.all([
           fetchTeamSquads(team.id),
           fetchTeamViewPreference(team.id),
+          fetchTeamScheduledMatches(team.id),
+          fetchTeamRoster(team.id),
         ]);
 
         if (!isMounted) {
@@ -200,10 +243,14 @@ export function TeamProfileScreen({
 
         const activeSquads = squads.filter((squad) => squad.status === 'ACTIVE');
         setTeamSquads(squads);
+        setRosterMembers(nextRosterMembers);
+        setNextScheduleMatch(scheduleItems.find((item) => item.status !== 'CANCELLED') ?? scheduleItems[0] ?? null);
         setContextSelection(resolveTeamProfileContextSelection(activeSquads, preference));
       } catch {
         if (isMounted) {
           setTeamSquads([]);
+          setRosterMembers([]);
+          setNextScheduleMatch(null);
           setContextSelection({ ageCategory: null, genderCategory: null, modality: null, squadId: null });
         }
       }
@@ -439,7 +486,12 @@ export function TeamProfileScreen({
           )}
           renderTabBar={() => (
             <View className="bg-black/50" {...hookProps('team-profile-container-fixed-quick-actions')}>
-              <TeamProfileQuickActions experienceTheme={experienceTheme} isCompact={isCompact} onOpenRoster={onOpenRoster} />
+              <TeamProfileQuickActions
+                experienceTheme={experienceTheme}
+                isCompact={isCompact}
+                onOpenRoster={onOpenRoster}
+                onOpenSchedule={onOpenSchedule}
+              />
               <View
                 className="h-px w-full mt-2"
                 style={{ backgroundColor: experienceTheme.borderDefault }}
@@ -484,10 +536,15 @@ export function TeamProfileScreen({
                 summaryFilter={summaryFilter}
               />
               <TeamProfileFeatureCards
-                contentCardWidth={contentCardWidth}
                 crestUri={crestUri}
+                canShowPreMatch={canShowNextMatchOperationEntryPoint}
+                configuredFrameCountForContext={nextScheduleMatch ? team.modality_frame_counts[nextScheduleMatch.modality] ?? null : null}
+                configuredSquads={activeTeamSquads}
                 experienceTheme={experienceTheme}
                 isCompact={isCompact}
+                nextMatchSummaryItem={nextMatchSummaryItem}
+                onOpenSchedule={onOpenSchedule}
+                onPreMatchPress={onOpenSchedule}
                 teamName={team.name}
               />
             </View>
@@ -561,12 +618,16 @@ export function TeamProfileScreen({
           </View>
         ) : null}
 
-        <TeamExperienceBottomBar
+        <AppBottomBar
           activeKey={null}
           hasUnreadNotifications={hasUnreadNotifications}
+          isProfileMenuOpen={isProfileMenuOpen}
+          onCloseProfileMenu={onCloseProfileMenu}
+          onLogoutPress={onLogoutPress}
           onNotificationsPress={onOpenNotifications}
+          onOpenProfilePress={onOpenProfilePress}
           onProfilePress={onProfilePress}
-          onSearchPress={onOpenIconPreview}
+          onSearchPress={onOpenSearch ?? onOpenIconPreview}
           profileAvatarUrl={profileAvatarUrl}
           theme={experienceTheme}
         />
@@ -601,6 +662,38 @@ function buildTeamProfileContextFilters(squads: TeamSquad[], selection: TeamProf
     shouldShowAgeCategory,
     shouldShowGender,
     shouldShowModality,
+  };
+}
+
+function findTeamProfileScheduleSquad(item: TeamScheduleItem, squads: TeamSquad[]) {
+  return squads.find((squad) =>
+    squad.status === 'ACTIVE'
+    && squad.modality === item.modality
+    && squad.age_category === item.ageCategory
+    && squad.gender_category === item.genderCategory,
+  ) ?? null;
+}
+
+function buildTeamProfileScheduledMatchSummaryItem(
+  item: TeamScheduleItem,
+  team: TeamSummary,
+): ScheduledMatchSummaryItem {
+  return {
+    ageCategory: item.ageCategory,
+    attendance: item.attendance,
+    dateLabel: item.dateLabel,
+    day: item.day,
+    frameCount: item.frameCount,
+    genderCategory: item.genderCategory,
+    modality: item.modality,
+    month: item.month,
+    opponentCrestUrl: item.opponentCrestUrl,
+    opponentName: item.opponent,
+    statusTitle: item.title,
+    teamCrestUrl: team.crest_url,
+    teamName: team.name,
+    timeLabel: item.timeLabel,
+    venue: item.venue,
   };
 }
 

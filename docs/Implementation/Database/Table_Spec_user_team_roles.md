@@ -3,7 +3,7 @@ title: Table Spec user_team_roles
 status: Draft
 version: 2.0.0
 owner: Product Architecture
-last_update: 2026-07-10
+last_update: 2026-07-28
 related_documents:
   - ../../API/Identity_API.md
   - ../../API/Teams_API.md
@@ -34,6 +34,32 @@ Especificar `user_team_roles`: papéis contextuais de gestão ou participação 
 Essas respostas são globais ao time.
 
 Quando a função precisa ser limitada a uma modalidade/categoria/gênero, o vínculo específico deve ficar em `team_squad_staff_assignments`.
+
+Exceção importante: `PRESIDENT` é global ao time. A presidência concede acesso máximo a todas as modalidades, categorias, gêneros e quadros. Para fins de exibição filtrada no elenco, esse papel global deve ser sincronizado em `team_squad_staff_assignments` para todos os `team_squads` ativos.
+
+## Diferenca para `team_squad_staff_assignments`
+
+`user_team_roles` e `team_squad_staff_assignments` falam sobre funcoes internas no time, mas respondem perguntas diferentes.
+
+`user_team_roles` responde a governanca global:
+
+- este usuario autenticado tem poder ou papel global neste time?
+- ele pode receber notificacoes de gestao?
+- ele pode abrir ou votar fluxos de governanca, como eleicao de presidencia?
+
+`team_squad_staff_assignments` responde ao escopo operacional filtrado:
+
+- esta pessoa aparece como comissao, diretoria ou presidencia neste recorte de modalidade/categoria/genero?
+- esta pessoa deve aparecer no card de comissao, diretoria ou presidencia da tela de elenco com os filtros atuais?
+- esta pessoa pode ter funcao operacional por quadro, detalhada em `team_squad_staff_frame_assignments`?
+
+Regra pratica:
+
+- `user_team_roles` so existe para pessoas com `public.users`.
+- `team_squad_staff_assignments` existe para `team_members`, com ou sem usuario vinculado.
+- Comissao e diretoria devem ser lidas do escopo operacional quando a tela esta filtrada por categoria.
+- Presidencia e global em `user_team_roles`, mas deve ser materializada em `team_squad_staff_assignments` para todos os `team_squads` ativos para aparecer corretamente em qualquer filtro.
+- A tela de elenco nao deve assumir que uma pessoa em `user_team_roles.role = DIRECTOR` ou `COMMITTEE` aparece em todos os filtros; ela deve verificar `team_squad_staff_assignments`.
 
 `user_team_roles` não responde sozinho perguntas como:
 
@@ -72,8 +98,8 @@ Essas respostas pertencem, respectivamente, a:
 
 ## Significado dos papéis
 
-- `PRESIDENT`: papel de gestão com mesmo peso operacional de `DIRECTOR`; a diferença é de nomenclatura de negócio.
-- `DIRECTOR`: papel de gestão do time.
+- `PRESIDENT`: papel máximo de governança do time, com acesso a todas as modalidades, categorias, gêneros e quadros.
+- `DIRECTOR`: papel de gestão do time, com atuação operacional configurável por modalidade/categoria/gênero.
 - `COMMITTEE`: integrante interno do time sem papel de gestão e sem identidade esportiva implícita de atleta.
 
 ## Regras centrais
@@ -81,7 +107,8 @@ Essas respostas pertencem, respectivamente, a:
 - Papel contextual não é a mesma coisa que identidade esportiva.
 - "Ser jogador" não é `role`; é existir como atleta no contexto esportivo do time, via `team_players`.
 - Um torcedor que apenas segue o time não recebe linha em `user_team_roles`.
-- `DIRECTOR` e `PRESIDENT` concedem gestão do time.
+- `PRESIDENT` concede gestão máxima do time.
+- `DIRECTOR` concede gestão conforme as regras de permissão do produto e pode ter escopo operacional por categoria.
 - `COMMITTEE` não concede gestão.
 - Apenas usuário autenticado pode ter linha em `user_team_roles`.
 
@@ -189,8 +216,8 @@ Garantir que `DIRECTOR` e `PRESIDENT` não coexistam ativos para o mesmo usuári
 Ao concluir a criação de time:
 
 - criar `team_members` para a pessoa criadora
-- criar `user_team_roles` com `role = DIRECTOR`
-- não criar `PRESIDENT` automaticamente
+- criar `user_team_roles` com `role = PRESIDENT`
+- sincronizar `team_squad_staff_assignments.role = PRESIDENT` para todos os `team_squads` ativos criados no fluxo
 
 ### Aprovação de solicitação de entrada
 
@@ -252,5 +279,5 @@ No estado atual do produto:
 ### Exemplo 4: criador do time
 
 - existe `team_members` ativo
-- existe `user_team_roles.role = DIRECTOR`
+- existe `user_team_roles.role = PRESIDENT`
 - pode ou não existir `team_players`, dependendo de ele também ser atleta do elenco

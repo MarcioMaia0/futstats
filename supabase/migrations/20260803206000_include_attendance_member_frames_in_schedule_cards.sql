@@ -1,0 +1,186 @@
+create or replace function public.get_team_scheduled_matches(
+  p_team_id uuid,
+  p_include_cancelled boolean default false
+)
+returns jsonb
+language sql
+security definer
+set search_path = public, pg_temp
+stable
+as $$
+  with visible_schedules as (
+    select sm.*
+    from public.scheduled_matches sm
+    where sm.team_id = p_team_id
+      and public.is_team_member(p_team_id)
+      and (p_include_cancelled or sm.status <> 'CANCELLED')
+  )
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'scheduled_match', to_jsonb(sm),
+        'home_team_summary', jsonb_build_object(
+          'id', home_team.id,
+          'name', home_team.name,
+          'slug', home_team.slug,
+          'crest_media_id', home_team.crest_media_id,
+          'crest_url', home_media.public_url
+        ),
+        'opponent_summary', jsonb_build_object(
+          'type', sm.opponent_type,
+          'team_id', opponent_team.id,
+          'local_opponent_id', sm.local_opponent_id,
+          'name', coalesce(opponent_team.name, sm.opponent_name),
+          'slug', opponent_team.slug,
+          'crest_media_id', opponent_team.crest_media_id,
+          'crest_url', opponent_media.public_url
+        ),
+        'venue_summary', jsonb_build_object(
+          'venue_id', sm.venue_id,
+          'name', sm.venue_name_snapshot,
+          'address', sm.venue_address_snapshot
+        ),
+        'attendance_summary', coalesce(attendance.summary, jsonb_build_object(
+          'going', 0,
+          'maybe', 0,
+          'not_going', 0,
+          'going_not_playing', 0,
+          'pending', 0,
+          'eligible', 0
+        )),
+        'attendance_groups', coalesce(attendance.groups, jsonb_build_object(
+          'going', '[]'::jsonb,
+          'maybe', '[]'::jsonb,
+          'not_going', '[]'::jsonb,
+          'going_not_playing', '[]'::jsonb,
+          'pending', '[]'::jsonb
+        )),
+        'linked_matches', coalesce(linked.matches, '[]'::jsonb)
+      )
+      order by sm.match_date asc, sm.match_time asc, sm.created_at asc
+    ),
+    '[]'::jsonb
+  )
+  from visible_schedules sm
+  join public.teams home_team on home_team.id = sm.team_id
+  left join public.media_assets home_media on home_media.id = home_team.crest_media_id
+  left join public.teams opponent_team on opponent_team.id = sm.opponent_team_id
+  left join public.media_assets opponent_media on opponent_media.id = opponent_team.crest_media_id
+  left join lateral (
+    with eligible as (
+      select
+        eligible_members.team_member_id,
+        coalesce(
+          jsonb_agg(distinct eligible_members.frame_type order by eligible_members.frame_type)
+            filter (where eligible_members.frame_type is not null),
+          '[]'::jsonb
+        ) as frame_types
+      from (
+        select
+          tp.team_member_id,
+          tspfa.frame_type
+        from public.team_squads ts
+        join public.team_squad_players tsp on tsp.team_squad_id = ts.id and tsp.status = 'ACTIVE'
+        join public.team_players tp on tp.id = tsp.team_player_id and tp.status = 'ACTIVE'
+        left join public.team_squad_player_frame_assignments tspfa
+          on tspfa.team_squad_id = ts.id
+         and tspfa.team_player_id = tp.id
+         and tspfa.status = 'ACTIVE'
+        where ts.team_id = sm.team_id
+          and ts.status = 'ACTIVE'
+          and ts.modality = sm.modality
+          and ts.age_category = sm.age_category
+          and ts.gender_category = sm.gender_category
+        union all
+        select
+          tssa.team_member_id,
+          tssfa.frame_type
+        from public.team_squads ts
+        join public.team_squad_staff_assignments tssa on tssa.team_squad_id = ts.id and tssa.status = 'ACTIVE'
+        left join public.team_squad_staff_frame_assignments tssfa
+         on tssfa.team_squad_id = ts.id
+         and tssfa.team_member_id = tssa.team_member_id
+         and tssfa.role = tssa.role
+         and tssfa.status = 'ACTIVE'
+        where ts.team_id = sm.team_id
+          and ts.status = 'ACTIVE'
+          and ts.modality = sm.modality
+          and ts.age_category = sm.age_category
+          and ts.gender_category = sm.gender_category
+      ) eligible_members
+      group by eligible_members.team_member_id
+    ),
+    rows as (
+      select
+        tm.id as team_member_id,
+        p.id as person_id,
+        p.full_name,
+        p.nickname,
+        avatar.public_url as avatar_url,
+        coalesce(mar.response_status, 'PENDING'::public.attendance_response_status) as response_status,
+        mar.responded_at,
+        e.frame_types
+      from eligible e
+      join public.team_members tm on tm.id = e.team_member_id
+      join public.persons p on p.id = tm.person_id
+      left join public.media_assets avatar on avatar.id = p.avatar_media_id
+      left join public.match_attendance_responses mar
+        on mar.scheduled_match_id = sm.id
+       and mar.team_member_id = tm.id
+      where tm.membership_status = 'ACTIVE'
+        and tm.merge_status = 'ACTIVE'
+    ),
+    packed as (
+      select
+        response_status,
+        jsonb_agg(
+          jsonb_build_object(
+            'team_member_id', team_member_id,
+            'person_id', person_id,
+            'full_name', full_name,
+            'nickname', nickname,
+            'avatar_url', avatar_url,
+            'response_status', response_status,
+            'responded_at', responded_at,
+            'frame_types', frame_types
+          )
+          order by full_name
+        ) as members,
+        count(*) as member_count
+      from rows
+      group by response_status
+    )
+    select
+      jsonb_build_object(
+        'going', coalesce(sum(member_count) filter (where response_status = 'GOING'), 0),
+        'maybe', coalesce(sum(member_count) filter (where response_status = 'MAYBE'), 0),
+        'not_going', coalesce(sum(member_count) filter (where response_status in ('NOT_GOING', 'CONFIRMED_NO_SHOW')), 0),
+        'going_not_playing', coalesce(sum(member_count) filter (where response_status = 'GOING_NOT_PLAYING'), 0),
+        'pending', coalesce(sum(member_count) filter (where response_status = 'PENDING'), 0),
+        'eligible', coalesce(sum(member_count), 0)
+      ) as summary,
+      jsonb_build_object(
+        'going', coalesce((select members from packed where response_status = 'GOING'), '[]'::jsonb),
+        'maybe', coalesce((select members from packed where response_status = 'MAYBE'), '[]'::jsonb),
+        'not_going', coalesce((
+          select jsonb_agg(member)
+          from (
+            select jsonb_array_elements(members) as member
+            from packed
+            where response_status in ('NOT_GOING', 'CONFIRMED_NO_SHOW')
+          ) not_going_rows
+        ), '[]'::jsonb),
+        'going_not_playing', coalesce((select members from packed where response_status = 'GOING_NOT_PLAYING'), '[]'::jsonb),
+        'pending', coalesce((select members from packed where response_status = 'PENDING'), '[]'::jsonb)
+      ) as groups
+    from packed
+  ) attendance on true
+  left join lateral (
+    select jsonb_agg(to_jsonb(m) order by m.created_at asc) as matches
+    from public.matches m
+    where m.scheduled_match_id = sm.id
+  ) linked on true;
+$$;
+
+revoke execute on function public.get_team_scheduled_matches(uuid, boolean) from public, anon;
+grant execute on function public.get_team_scheduled_matches(uuid, boolean) to authenticated;

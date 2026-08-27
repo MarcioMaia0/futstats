@@ -1,7 +1,7 @@
 ﻿mcp_oauth_callback_port = 5555
 
 [mcp_servers.supabase]
-url = "https://mcp.supabase.com/mcp?project_ref=vjivzajsnbhunnbacrgh"
+url = "https://mcp.supabase.com/mcp?project_ref=vjivzajsnbhunnbacrgh&features=docs%2Caccount%2Cdatabase%2Cdebugging%2Cdevelopment%2Cfunctions%2Cbranching"
 auth = "oauth"
 required = false
 enabled = true

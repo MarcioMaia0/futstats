@@ -3,7 +3,7 @@ title: Table Spec team_players
 status: Draft
 version: 3.1.0
 owner: Product Architecture
-last_update: 2026-07-20
+last_update: 2026-07-29
 related_documents:
   - Table_Spec_players.md
   - Table_Spec_team_members.md
@@ -366,8 +366,13 @@ Fluxo:
 Se houver merge de atleta operacional para atleta canônico:
 
 - pode ser necessário consolidar `team_players` em favor do `target_team_member_id`;
+- `team_squad_players` deve preservar as categorias operacionais do atleta no time;
+- `team_squad_player_frame_assignments` deve preservar quadro e camisa por categoria;
+- `team_squad_player_frame_positions` deve preservar posicoes por quadro;
 - deve evitar sobrevivência de vínculo ativo redundante;
 - deve reapontar fatos brutos e depois reconstruir projeções derivadas.
+
+Esse merge esportivo deve acontecer depois ou junto da consolidacao de `person` operacional para `person` real. O `team_player` nao substitui `team_member`; ele depende do pertencimento contextual consolidado.
 
 ## Regras de leitura
 

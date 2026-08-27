@@ -1,7 +1,7 @@
 ﻿# FUTSTATS Documentation Manifest
 
-Generated on: 2026-07-20
-Total files: 458
+Generated on: 2026-08-04
+Total files: 470
 
 Note: backup folders `docs/backup-*` are intentionally excluded from this manifest.
 
@@ -208,6 +208,7 @@ Note: backup folders `docs/backup-*` are intentionally excluded from this manife
 - `Frontend/Screens/Match_Detail.md`
 - `Frontend/Screens/Match_Scoreboard.md`
 - `Frontend/Screens/Notifications.md`
+- `Frontend/Screens/Person_Player_Search.md`
 - `Frontend/Screens/Phone_Otp.md`
 - `Frontend/Screens/Player_Profile.md`
 - `Frontend/Screens/Privacy_Settings.md`
@@ -221,8 +222,10 @@ Note: backup folders `docs/backup-*` are intentionally excluded from this manife
 - `Frontend/Screens/Team_Home.md`
 - `Frontend/Screens/Team_Profile.md`
 - `Frontend/Screens/Team_Roster.md`
+- `Frontend/Screens/Team_Schedule.md`
 - `Frontend/Screens/Team_Settings.md`
 - `Frontend/Screens/Theme_Settings.md`
+- `Frontend/Screens/User_Profile.md`
 - `Frontend/Screens/Welcome.md`
 - `Frontend/State_Management.md`
 - `Frontend/Stitch_Conversion_Guide.md`
@@ -311,14 +314,18 @@ Note: backup folders `docs/backup-*` are intentionally excluded from this manife
 - `Implementation/Database/Table_Spec_scheduled_matches.md`
 - `Implementation/Database/Table_Spec_statistics_snapshots.md`
 - `Implementation/Database/Table_Spec_team_blocks.md`
+- `Implementation/Database/Table_Spec_team_contact_squads.md`
+- `Implementation/Database/Table_Spec_team_contacts.md`
 - `Implementation/Database/Table_Spec_team_join_requests.md`
 - `Implementation/Database/Table_Spec_team_members.md`
 - `Implementation/Database/Table_Spec_team_modalities.md`
 - `Implementation/Database/Table_Spec_team_player_frame_defaults.md`
 - `Implementation/Database/Table_Spec_team_players.md`
+- `Implementation/Database/Table_Spec_team_squad_player_frame_assignments.md`
 - `Implementation/Database/Table_Spec_team_social_connections.md`
 - `Implementation/Database/Table_Spec_team_squad_players.md`
 - `Implementation/Database/Table_Spec_team_squad_staff_assignments.md`
+- `Implementation/Database/Table_Spec_team_squad_staff_frame_assignments.md`
 - `Implementation/Database/Table_Spec_team_squads.md`
 - `Implementation/Database/Table_Spec_team_staff_defaults.md`
 - `Implementation/Database/Table_Spec_team_settings.md`
@@ -383,6 +390,7 @@ Note: backup folders `docs/backup-*` are intentionally excluded from this manife
 - `Operations/Observability.md`
 - `Operations/Operations_Guide.md`
 - `Operations/README.md`
+- `Operations/Supabase_MCP_Recovery.md`
 - `Product/Casual_User_Acquisition.md`
 - `Product/Director_Conversion.md`
 - `Product/Feature_Prioritization.md`

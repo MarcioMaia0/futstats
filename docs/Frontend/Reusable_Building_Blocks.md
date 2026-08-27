@@ -1,9 +1,9 @@
 ---
 title: Reusable Building Blocks
 status: Draft
-version: 1.2.0
+version: 1.3.0
 owner: Product Architecture
-last_update: 2026-07-09
+last_update: 2026-07-28
 related_documents:
   - Frontend_Architecture.md
   - App_Structure.md
@@ -381,6 +381,50 @@ Observação para fluxo de escudo:
   - upload temporário em andamento;
   - upload temporário concluído com token válido;
   - token expirado ou inválido exigindo reenvio.
+
+### PersonAvatarSummary
+
+Responsabilidade:
+
+- renderizar avatar, nome, texto auxiliar, badges de posicao e numero de camisa em uma linha reutilizavel;
+- centralizar fallback visual de pessoa quando nao houver imagem;
+- permitir que listas, cards e modais usem a mesma linguagem visual para integrantes.
+
+Entradas implementadas ou previstas no contrato atual:
+
+- `avatarUrl`;
+- `avatarBorderColor`;
+- `avatarSize`;
+- `name`;
+- `nameColor`;
+- `nameClassName`;
+- `supportingText`;
+- `showName`;
+- `showNumber`;
+- `showPositions`;
+- `positions`;
+- `number`;
+- `theme`;
+- `hookId`.
+
+Consumidores conhecidos:
+
+- `TeamRosterScreen`, nas listas de jogadores, comissao, diretoria e presidencia;
+- modal `Configurar integrante`;
+- cards e modal de notificacao de solicitacao de entrada.
+
+Regras:
+
+- se `showNumber = false`, o badge de camisa nao deve aparecer;
+- se `showPositions = false`, badges de posicao nao devem aparecer;
+- se `showName = false`, o componente pode funcionar como avatar isolado;
+- `nameColor` deve usar a cor padrao do componente quando nao for enviado;
+- `supportingText` deve ser opcional e nao aparecer quando vazio.
+
+Risco de impacto ao evoluir:
+
+- medio;
+- mudancas de tamanho padrao, alinhamento ou fallback afetam telas de elenco, notificacoes e modais.
 
 ### ToggleField
 

@@ -1,12 +1,13 @@
 ---
 title: Screen: Team Profile
 status: Draft
-version: 1.1.0
+version: 1.2.0
 owner: Product Architecture
-last_update: 2026-07-20
+last_update: 2026-08-05
 related_documents:
   - ../../Implementation/Core_Flows/Team_Profile_Implementation.md
   - Team_Settings.md
+  - Team_Schedule.md
 ---
 
 # Screen: Team Profile
@@ -28,6 +29,23 @@ Perfil público ou privado do time.
 - feed;
 - estatísticas;
 - histórico.
+
+## Card de proximo jogo
+
+Estado em 2026-08-05:
+
+- o card `team-profile-card-next-match` e hidratado com o proximo compromisso real retornado por `get_team_scheduled_matches`;
+- o card reutiliza `ScheduledMatchSummary`, o mesmo componente usado na tela Agenda;
+- o tamanho dos escudos no card do time usa `matchupImageSize={108}`, alinhado visualmente ao card de proximo jogo da Agenda;
+- quando nao existe jogo real, o fallback correto e um estado vazio simples com a frase `Nenhum jogo agendado`, sem criar adversario/data falsos;
+- o botao `Ver detalhes` leva para a Agenda;
+- quando a regra permitir, o card tambem mostra o botao `Pre-jogo` com hook `team-profile-card-next-match-button-pre-match`.
+
+Regra de visibilidade do botao `Pre-jogo`:
+
+- admin global do app ve sempre;
+- em desenvolvimento, gestores do time e tecnico configurado para o quadro veem sempre;
+- em producao, gestores do time e tecnico configurado para o quadro veem apenas no dia do evento.
 
 ## Campos
 

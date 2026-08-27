@@ -40,12 +40,20 @@ import {
   type ModalityFrameCount,
   type SocialPlatform,
   type SportModality,
+  type TeamGeocodePrecision,
   type TeamSquadAgeCategory,
   type TeamSquadConfigurationPayload,
   type TeamSquadGenderCategory,
 } from '../services/teamService';
 import {
+  normalizeLocationText,
+  searchBrazilCities,
+  searchBrazilStates,
+  type BrazilStateOption,
+} from '../services/brazilLocationsService';
+import {
   fetchVenueDetails,
+  searchDistrictPredictions,
   searchVenuePredictions,
   type PlacePrediction,
 } from '../services/googlePlacesService';
@@ -88,12 +96,17 @@ type WizardDraft = {
     addressDistrict: string;
     addressLine: string;
     addressNumber: string;
+    latitude: number | null;
+    longitude: number | null;
     name: string;
     postalCode: string;
     regionCity: string;
     regionState: string;
     regionZone: string;
   };
+  geocodePrecision: TeamGeocodePrecision | null;
+  latitude: number | null;
+  longitude: number | null;
   regionCity: string;
   regionState: string;
   regionZone: string;
@@ -125,12 +138,17 @@ const INITIAL_DRAFT: WizardDraft = {
     addressDistrict: '',
     addressLine: '',
     addressNumber: '',
+    latitude: null,
+    longitude: null,
     name: '',
     postalCode: '',
     regionCity: '',
     regionState: '',
     regionZone: '',
   },
+  geocodePrecision: null,
+  latitude: null,
+  longitude: null,
   regionCity: '',
   regionState: '',
   regionZone: '',
@@ -149,6 +167,9 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
   const [categoryConfigModalModality, setCategoryConfigModalModality] = useState<SportModality | null>(null);
   const [isCrestUploading, setIsCrestUploading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isCitySearchLoading, setIsCitySearchLoading] = useState(false);
+  const [isDistrictSearchLoading, setIsDistrictSearchLoading] = useState(false);
+  const [isManualLocationEditing, setIsManualLocationEditing] = useState(false);
   const [isPrimaryVenueModalOpen, setIsPrimaryVenueModalOpen] = useState(false);
   const [isVenueDetailsLoading, setIsVenueDetailsLoading] = useState(false);
   const [isVenueSearchLoading, setIsVenueSearchLoading] = useState(false);
@@ -156,6 +177,11 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
   const [activeWizardModality, setActiveWizardModality] = useState<SportModality>('FUTSAL');
   const [step, setStep] = useState(0);
   const [selectedVenueQuery, setSelectedVenueQuery] = useState<string | null>(null);
+  const [selectedDistrictQuery, setSelectedDistrictQuery] = useState<string | null>(null);
+  const [locationCityOptions, setLocationCityOptions] = useState<string[]>([]);
+  const [locationDistrictOptions, setLocationDistrictOptions] = useState<PlacePrediction[]>([]);
+  const [locationSearchMessage, setLocationSearchMessage] = useState<string | null>(null);
+  const [locationDistrictSearchMessage, setLocationDistrictSearchMessage] = useState<string | null>(null);
   const [venuePredictions, setVenuePredictions] = useState<PlacePrediction[]>([]);
   const [venueSearchMessage, setVenueSearchMessage] = useState<string | null>(null);
 
@@ -175,6 +201,37 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
 
     return summaryParts.join(' • ');
   }, [draft.primaryVenue]);
+  const primaryVenueLocationSummary = useMemo(() => {
+    return buildLocationSummary({
+      city: draft.primaryVenue.regionCity,
+      state: draft.primaryVenue.regionState,
+      district: draft.primaryVenue.addressDistrict,
+    });
+  }, [draft.primaryVenue.addressDistrict, draft.primaryVenue.regionCity, draft.primaryVenue.regionState]);
+  const hasVenueLocation = hasPrimaryVenueLocation(draft);
+  const shouldShowManualLocationFields = !hasVenueLocation || isManualLocationEditing;
+  const locationStateOptions = useMemo(() => {
+    if (!shouldShowManualLocationFields) {
+      return [];
+    }
+
+    return searchBrazilStates(draft.regionState);
+  }, [draft.regionState, shouldShowManualLocationFields]);
+  const shouldShowStateOptions = Boolean(
+    draft.regionState.trim() &&
+      locationStateOptions.length &&
+      !locationStateOptions.some((option) => normalizeLocationText(option.name) === normalizeLocationText(draft.regionState)),
+  );
+  const shouldShowCityOptions = Boolean(
+    !isCitySearchLoading &&
+      locationCityOptions.length &&
+      !locationCityOptions.some((city) => normalizeLocationText(city) === normalizeLocationText(draft.regionCity)),
+  );
+  const shouldShowDistrictOptions = Boolean(
+    !isDistrictSearchLoading &&
+      locationDistrictOptions.length &&
+      !locationDistrictOptions.some((prediction) => normalizeLocationText(prediction.primaryText) === normalizeLocationText(draft.regionZone)),
+  );
 
   useEffect(() => {
     if (!isPrimaryVenueModalOpen) {
@@ -226,8 +283,181 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
     };
   }, [draft.primaryVenue.name, isPrimaryVenueModalOpen, selectedVenueQuery]);
 
+  useEffect(() => {
+    if (!shouldShowManualLocationFields || !draft.regionState.trim() || draft.regionCity.trim().length < 2) {
+      setIsCitySearchLoading(false);
+      setLocationCityOptions([]);
+      setLocationSearchMessage(null);
+      return;
+    }
+
+    let isActive = true;
+    const timeoutId = setTimeout(async () => {
+      setIsCitySearchLoading(true);
+      setLocationSearchMessage(null);
+
+      try {
+        const cities = await searchBrazilCities(draft.regionState, draft.regionCity);
+
+        if (!isActive) {
+          return;
+        }
+
+        setLocationCityOptions(cities);
+        setLocationSearchMessage(cities.length ? null : 'Nenhuma cidade encontrada para esse estado.');
+      } catch (error) {
+        if (!isActive) {
+          return;
+        }
+
+        const message = error instanceof Error ? error.message : 'Nao foi possivel buscar cidades agora.';
+        setLocationCityOptions([]);
+        setLocationSearchMessage(message);
+      } finally {
+        if (isActive) {
+          setIsCitySearchLoading(false);
+        }
+      }
+    }, 250);
+
+    return () => {
+      isActive = false;
+      clearTimeout(timeoutId);
+    };
+  }, [draft.regionCity, draft.regionState, shouldShowManualLocationFields]);
+
+  useEffect(() => {
+    const districtQuery = draft.regionZone.trim();
+
+    if (
+      !shouldShowManualLocationFields ||
+      !draft.regionState.trim() ||
+      !draft.regionCity.trim() ||
+      districtQuery.length < 3 ||
+      districtQuery === selectedDistrictQuery
+    ) {
+      setIsDistrictSearchLoading(false);
+      setLocationDistrictOptions([]);
+      setLocationDistrictSearchMessage(null);
+      return;
+    }
+
+    let isActive = true;
+    const timeoutId = setTimeout(async () => {
+      setIsDistrictSearchLoading(true);
+      setLocationDistrictSearchMessage(null);
+
+      try {
+        const predictions = await searchDistrictPredictions({
+          city: draft.regionCity,
+          district: districtQuery,
+          state: draft.regionState,
+        });
+
+        if (!isActive) {
+          return;
+        }
+
+        setLocationDistrictOptions(predictions);
+        setLocationDistrictSearchMessage(predictions.length ? null : 'Nenhum bairro encontrado para essa cidade.');
+      } catch (error) {
+        if (!isActive) {
+          return;
+        }
+
+        const message = error instanceof Error ? error.message : 'Nao foi possivel buscar bairros agora.';
+        setLocationDistrictOptions([]);
+        setLocationDistrictSearchMessage(message);
+      } finally {
+        if (isActive) {
+          setIsDistrictSearchLoading(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      isActive = false;
+      clearTimeout(timeoutId);
+    };
+  }, [draft.regionCity, draft.regionState, draft.regionZone, selectedDistrictQuery, shouldShowManualLocationFields]);
+
   function updateDraft<K extends keyof WizardDraft>(key: K, value: WizardDraft[K]) {
     setDraft((current) => ({ ...current, [key]: value }));
+  }
+
+  function handleSelectTeamRegionState(stateOption: BrazilStateOption) {
+    setDraft((current) => ({
+      ...current,
+      regionCity: '',
+      regionState: stateOption.name,
+      regionZone: '',
+    }));
+    setLocationCityOptions([]);
+    setLocationDistrictOptions([]);
+    setLocationSearchMessage(null);
+    setLocationDistrictSearchMessage(null);
+    setSelectedDistrictQuery(null);
+  }
+
+  function handleSelectTeamRegionCity(city: string) {
+    setDraft((current) => ({
+      ...current,
+      geocodePrecision: null,
+      latitude: null,
+      longitude: null,
+      regionCity: city,
+      regionZone: '',
+    }));
+    setLocationCityOptions([]);
+    setLocationDistrictOptions([]);
+    setLocationSearchMessage(null);
+    setLocationDistrictSearchMessage(null);
+    setSelectedDistrictQuery(null);
+  }
+
+  async function handleSelectTeamRegionDistrict(prediction: PlacePrediction) {
+    setLocationDistrictSearchMessage(null);
+    setIsDistrictSearchLoading(true);
+
+    try {
+      const details = await fetchVenueDetails(prediction.placeId);
+      const district = details.addressDistrict || details.regionZone || details.name || prediction.primaryText;
+
+      setDraft((current) => ({
+        ...current,
+        geocodePrecision: details.latitude !== null && details.longitude !== null ? 'DISTRICT' : current.geocodePrecision,
+        latitude: details.latitude ?? current.latitude,
+        longitude: details.longitude ?? current.longitude,
+        regionCity: details.regionCity || current.regionCity,
+        regionState: details.regionState || current.regionState,
+        regionZone: district,
+      }));
+      setSelectedDistrictQuery(district);
+      setLocationDistrictOptions([]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Nao foi possivel preencher o bairro automaticamente.';
+      setLocationDistrictSearchMessage(message);
+    } finally {
+      setIsDistrictSearchLoading(false);
+    }
+  }
+
+  function handleUsePrimaryVenueLocation() {
+    setDraft((current) => ({
+      ...current,
+      geocodePrecision: current.primaryVenue.latitude !== null && current.primaryVenue.longitude !== null ? 'VENUE' : null,
+      latitude: current.primaryVenue.latitude,
+      longitude: current.primaryVenue.longitude,
+      regionCity: current.primaryVenue.regionCity,
+      regionState: current.primaryVenue.regionState,
+      regionZone: current.primaryVenue.addressDistrict || current.primaryVenue.regionZone,
+    }));
+    setIsManualLocationEditing(false);
+    setLocationCityOptions([]);
+    setLocationDistrictOptions([]);
+    setLocationSearchMessage(null);
+    setLocationDistrictSearchMessage(null);
+    setSelectedDistrictQuery(null);
   }
 
   function updatePrimaryVenue<K extends keyof WizardDraft['primaryVenue']>(
@@ -391,6 +621,8 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
         primaryVenue: nextValue ? current.primaryVenue : INITIAL_DRAFT.primaryVenue,
       };
     });
+
+    setIsManualLocationEditing(false);
   }
 
   async function handleSelectVenuePrediction(prediction: PlacePrediction) {
@@ -403,11 +635,16 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
 
       setDraft((current) => ({
         ...current,
+        geocodePrecision: venueDetails.latitude !== null && venueDetails.longitude !== null ? 'VENUE' : current.geocodePrecision,
+        latitude: venueDetails.latitude ?? current.latitude,
+        longitude: venueDetails.longitude ?? current.longitude,
         primaryVenue: {
           ...current.primaryVenue,
           addressDistrict: venueDetails.addressDistrict || current.primaryVenue.addressDistrict,
           addressLine: venueDetails.addressLine || current.primaryVenue.addressLine,
           addressNumber: venueDetails.addressNumber || current.primaryVenue.addressNumber,
+          latitude: venueDetails.latitude ?? current.primaryVenue.latitude,
+          longitude: venueDetails.longitude ?? current.primaryVenue.longitude,
           name: venueDetails.name || prediction.primaryText || current.primaryVenue.name,
           postalCode: venueDetails.postalCode || current.primaryVenue.postalCode,
           regionCity: venueDetails.regionCity || current.primaryVenue.regionCity,
@@ -556,9 +793,16 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
   function handleSavePrimaryVenue() {
     setDraft((current) => ({
       ...current,
-      regionState: current.regionState || current.primaryVenue.regionState,
-      regionCity: current.regionCity || current.primaryVenue.regionCity,
-      regionZone: current.regionZone || current.primaryVenue.regionZone,
+      geocodePrecision: isManualLocationEditing
+        ? current.geocodePrecision
+        : current.primaryVenue.latitude !== null && current.primaryVenue.longitude !== null
+          ? 'VENUE'
+          : current.geocodePrecision,
+      latitude: isManualLocationEditing ? current.latitude : current.primaryVenue.latitude ?? current.latitude,
+      longitude: isManualLocationEditing ? current.longitude : current.primaryVenue.longitude ?? current.longitude,
+      regionState: isManualLocationEditing ? current.regionState : current.primaryVenue.regionState || current.regionState,
+      regionCity: isManualLocationEditing ? current.regionCity : current.primaryVenue.regionCity || current.regionCity,
+      regionZone: isManualLocationEditing ? current.regionZone : current.primaryVenue.addressDistrict || current.primaryVenue.regionZone || current.regionZone,
     }));
     setIsPrimaryVenueModalOpen(false);
   }
@@ -839,7 +1083,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                         <Text className="text-xl font-bold leading-5 text-brand-gold" {...hookProps(`create-team-text-modality-${activeWizardModality.toLowerCase()}-category-summary-label`)}>
                           Categorias
                         </Text>
-                        <View className="min-h-[54px] flex-row items-center justify-between gap-3 rounded-[18px] bg-surface-muted px-3 py-2" {...hookProps(`create-team-card-modality-${activeWizardModality.toLowerCase()}-category-summary`)}>
+                        <View className="min-h-[54px] flex-row items-center justify-between gap-3 rounded-lg bg-surface-muted px-3 py-2" {...hookProps(`create-team-card-modality-${activeWizardModality.toLowerCase()}-category-summary`)}>
                           <View className="min-w-0 flex-1 flex-row flex-wrap gap-2">
                             {getConfiguredAgeCategories(draft.modalitySquadConfigs[activeWizardModality]).length ? (
                               getConfiguredAgeCategories(draft.modalitySquadConfigs[activeWizardModality]).map((ageCategory) => (
@@ -895,7 +1139,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                     </Text>
 
                     {draft.hasPrimaryVenue && (
-                      <View className="gap-3 rounded-[18px] border border-stroke-subtle bg-surface-muted p-[14px]" {...hookProps('create-team-card-primary-venue-summary')}>
+                      <View className="gap-3 rounded-lg border border-stroke-subtle bg-surface-muted p-[14px]" {...hookProps('create-team-card-primary-venue-summary')}>
                         <Text className="text-base font-bold leading-6 text-white" {...hookProps('create-team-text-primary-venue-summary')}>{primaryVenueSummary}</Text>
                         <Pressable
                           accessibilityRole="button"
@@ -911,41 +1155,164 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                     )}
                   </View>
 
-                  {!hasPrimaryVenueLocation(draft) && (
-                    <View className="gap-3" {...hookProps('create-team-container-location')}>
-                      <SectionTitle hookId="create-team-text-location-title" icon="map-outline" title="Localidade do time" />
+                  <View className="gap-3" {...hookProps('create-team-container-location')}>
+                    <SectionTitle hookId="create-team-text-location-title" icon="map-outline" title="Localidade do time" />
+
+                    {hasVenueLocation && !isManualLocationEditing ? (
+                      <View className="gap-3 rounded-lg border border-stroke-subtle bg-surface-muted p-[14px]" {...hookProps('create-team-card-location-from-venue')}>
+                        <Text className="text-base font-bold leading-6 text-white" {...hookProps('create-team-text-location-from-venue-title')}>
+                          Usando a localidade da quadra principal
+                        </Text>
+                        <Text className="text-base leading-6 text-text-subdued" {...hookProps('create-team-text-location-from-venue-summary')}>
+                          {primaryVenueLocationSummary}
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          className="min-h-[44px] items-center justify-center rounded-[16px] border border-brand-gold bg-surface-muted px-4"
+                          onPress={() => setIsManualLocationEditing(true)}
+                          {...hookProps('create-team-button-edit-team-location')}
+                        >
+                          <Text className="text-base font-bold leading-6 text-brand-gold" {...hookProps('create-team-text-edit-team-location')}>
+                            Ajustar localidade
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+
+                    {shouldShowManualLocationFields && (
+                    <View className="gap-3" {...hookProps('create-team-container-location-fields')}>
+                      {hasVenueLocation ? (
+                        <Text className="text-base leading-6 text-text-subdued" {...hookProps('create-team-text-location-manual-helper')}>
+                          A quadra sugere {primaryVenueLocationSummary}. Altere aqui apenas se a localidade do time for outra.
+                        </Text>
+                      ) : (
+                        <Text className="text-base leading-6 text-text-subdued" {...hookProps('create-team-text-location-helper')}>
+                          Busque por estado e cidade para definir a base do time.
+                        </Text>
+                      )}
                       <TextInput
                         autoCapitalize="words"
-                        onChangeText={(value) => updateDraft('regionState', value)}
+                        onChangeText={(value) => {
+                          updateDraft('regionState', value);
+                          updateDraft('regionCity', '');
+                          updateDraft('regionZone', '');
+                          setLocationCityOptions([]);
+                          setLocationDistrictOptions([]);
+                          setSelectedDistrictQuery(null);
+                        }}
                         placeholder="Estado"
                         placeholderTextColor={defaultTheme.text.muted}
-                        className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                        className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
                         style={DEFAULT_BORDER_STYLE}
                         value={draft.regionState}
                         {...hookProps('create-team-input-region-state')}
                       />
+                      {shouldShowStateOptions ? (
+                        <View style={styles.inlineSuggestionList} {...hookProps('create-team-container-region-state-suggestions')}>
+                          {locationStateOptions.map((stateOption) => (
+                            <Pressable
+                              accessibilityRole="button"
+                              className="flex-row items-center justify-between gap-3 px-3 py-2"
+                              key={stateOption.code}
+                              onPress={() => handleSelectTeamRegionState(stateOption)}
+                              {...hookProps(`create-team-button-region-state-suggestion-${stateOption.code.toLowerCase()}`)}
+                            >
+                              <Text style={styles.venuePredictionTitle}>{stateOption.name}</Text>
+                              <Text style={styles.venuePredictionSubtitle}>{stateOption.code}</Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : null}
                       <TextInput
                         autoCapitalize="words"
-                        onChangeText={(value) => updateDraft('regionCity', value)}
-                        placeholder="Cidade"
+                        editable={Boolean(draft.regionState.trim())}
+                        onChangeText={(value) => {
+                          updateDraft('regionCity', value);
+                          updateDraft('regionZone', '');
+                          setLocationDistrictOptions([]);
+                          setSelectedDistrictQuery(null);
+                        }}
+                        placeholder={draft.regionState.trim() ? 'Cidade' : 'Escolha um estado primeiro'}
                         placeholderTextColor={defaultTheme.text.muted}
-                        className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
-                        style={DEFAULT_BORDER_STYLE}
+                        className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
+                        style={[DEFAULT_BORDER_STYLE, !draft.regionState.trim() && { opacity: 0.6 }]}
                         value={draft.regionCity}
                         {...hookProps('create-team-input-region-city')}
                       />
+                      {isCitySearchLoading ? <Text style={styles.helperTextSmall}>Buscando cidades...</Text> : null}
+                      {shouldShowCityOptions ? (
+                        <View style={styles.inlineSuggestionList} {...hookProps('create-team-container-region-city-suggestions')}>
+                          {locationCityOptions.map((city, index) => (
+                            <Pressable
+                              accessibilityRole="button"
+                              className="px-3 py-2"
+                              key={city}
+                              onPress={() => handleSelectTeamRegionCity(city)}
+                              {...hookProps(`create-team-button-region-city-suggestion-${index}`)}
+                            >
+                              <Text style={styles.venuePredictionTitle}>{city}</Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : null}
+                      {locationSearchMessage ? (
+                        <Text style={styles.helperTextSmall} {...hookProps('create-team-text-location-search-message')}>
+                          {locationSearchMessage}
+                        </Text>
+                      ) : null}
                       <TextInput
                         autoCapitalize="words"
-                        onChangeText={(value) => updateDraft('regionZone', value)}
-                        placeholder="Zona ou regi?o (opcional)"
+                        editable={Boolean(draft.regionState.trim() && draft.regionCity.trim())}
+                        onChangeText={(value) => {
+                          updateDraft('regionZone', value);
+                          setSelectedDistrictQuery(null);
+                        }}
+                        placeholder={draft.regionCity.trim() ? 'Bairro' : 'Escolha uma cidade primeiro'}
                         placeholderTextColor={defaultTheme.text.muted}
-                        className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
-                        style={DEFAULT_BORDER_STYLE}
+                        className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
+                        style={[DEFAULT_BORDER_STYLE, (!draft.regionState.trim() || !draft.regionCity.trim()) && { opacity: 0.6 }]}
                         value={draft.regionZone}
-                        {...hookProps('create-team-input-region-zone')}
+                        {...hookProps('create-team-input-region-district')}
                       />
+                      {isDistrictSearchLoading ? <Text style={styles.helperTextSmall}>Buscando bairros...</Text> : null}
+                      {shouldShowDistrictOptions ? (
+                        <View style={styles.inlineSuggestionList} {...hookProps('create-team-container-region-district-suggestions')}>
+                          {locationDistrictOptions.map((prediction, index) => (
+                            <Pressable
+                              accessibilityRole="button"
+                              className="gap-1 px-3 py-2"
+                              key={prediction.placeId}
+                              onPress={() => void handleSelectTeamRegionDistrict(prediction)}
+                              {...hookProps(`create-team-button-region-district-suggestion-${index}`)}
+                            >
+                              <Text style={styles.venuePredictionTitle}>{prediction.primaryText}</Text>
+                              {prediction.secondaryText ? (
+                                <Text style={styles.venuePredictionSubtitle}>{prediction.secondaryText}</Text>
+                              ) : null}
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : null}
+                      {locationDistrictSearchMessage ? (
+                        <Text style={styles.helperTextSmall} {...hookProps('create-team-text-location-district-search-message')}>
+                          {locationDistrictSearchMessage}
+                        </Text>
+                      ) : null}
+                      {hasVenueLocation ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          className="items-center self-end px-2 py-1"
+                          onPress={handleUsePrimaryVenueLocation}
+                          {...hookProps('create-team-button-use-primary-venue-location')}
+                        >
+                          <Text className="text-base font-bold leading-6 text-brand-gold" {...hookProps('create-team-text-use-primary-venue-location')}>
+                            Usar localidade da quadra
+                          </Text>
+                        </Pressable>
+                      ) : null}
                     </View>
                   )}
+                </View>
                 </View>
               )}
 
@@ -1143,7 +1510,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
 
               <Pressable
                 accessibilityRole="button"
-                className="min-h-[52px] items-center justify-center rounded-[18px] bg-brand-gold px-[18px]"
+                className="min-h-[52px] items-center justify-center rounded-lg bg-brand-gold px-[18px]"
                 onPress={() => setCategoryConfigModalModality(null)}
                 {...hookProps('create-team-button-confirm-modality-category-modal')}
               >
@@ -1171,7 +1538,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                   }}
                   placeholder="Nome da quadra"
                   placeholderTextColor={defaultTheme.text.muted}
-                  className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                  className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
                   style={DEFAULT_BORDER_STYLE}
                   value={draft.primaryVenue.name}
                   {...hookProps('create-team-input-primary-venue-name')}
@@ -1210,7 +1577,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                 onChangeText={(value) => updatePrimaryVenue('regionState', value)}
                 placeholder="Estado"
                 placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
                 style={DEFAULT_BORDER_STYLE}
                 value={draft.primaryVenue.regionState}
                 {...hookProps('create-team-input-primary-venue-region-state')}
@@ -1220,27 +1587,17 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                 onChangeText={(value) => updatePrimaryVenue('regionCity', value)}
                 placeholder="Cidade"
                 placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
                 style={DEFAULT_BORDER_STYLE}
                 value={draft.primaryVenue.regionCity}
                 {...hookProps('create-team-input-primary-venue-region-city')}
               />
               <TextInput
                 autoCapitalize="words"
-                onChangeText={(value) => updatePrimaryVenue('regionZone', value)}
-                placeholder="Zona ou regi?o"
-                placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
-                style={DEFAULT_BORDER_STYLE}
-                value={draft.primaryVenue.regionZone}
-                {...hookProps('create-team-input-primary-venue-region-zone')}
-              />
-              <TextInput
-                autoCapitalize="words"
                 onChangeText={(value) => updatePrimaryVenue('addressLine', value)}
                 placeholder="Endere?o"
                 placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
                 style={DEFAULT_BORDER_STYLE}
                 value={draft.primaryVenue.addressLine}
                 {...hookProps('create-team-input-primary-venue-address-line')}
@@ -1249,7 +1606,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                 onChangeText={(value) => updatePrimaryVenue('addressNumber', value)}
                 placeholder="N?mero"
                 placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
                 style={DEFAULT_BORDER_STYLE}
                 value={draft.primaryVenue.addressNumber}
                 {...hookProps('create-team-input-primary-venue-address-number')}
@@ -1259,7 +1616,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                 onChangeText={(value) => updatePrimaryVenue('addressDistrict', value)}
                 placeholder="Bairro"
                 placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
                 style={DEFAULT_BORDER_STYLE}
                 value={draft.primaryVenue.addressDistrict}
                 {...hookProps('create-team-input-primary-venue-address-district')}
@@ -1268,7 +1625,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
                 onChangeText={(value) => updatePrimaryVenue('postalCode', value)}
                 placeholder="CEP"
                 placeholderTextColor={defaultTheme.text.muted}
-                className="min-h-[50px] rounded-[18px] border bg-surface-muted px-4 text-base leading-6 text-white"
+                className="min-h-[50px] rounded-lg border bg-surface-muted px-4 text-base leading-6 text-white"
                 style={DEFAULT_BORDER_STYLE}
                 value={draft.primaryVenue.postalCode}
                 {...hookProps('create-team-input-primary-venue-postal-code')}
@@ -1289,7 +1646,7 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
 
       <ColorPickerModal
         hookId="create-team-color-picker"
-        onApply={() => handleApplyColorSelection()}
+        onApply={handleApplyColorSelection}
         onChange={setColorDraftValue}
         onClose={handleCloseColorPicker}
         showHexInput
@@ -1355,7 +1712,14 @@ function buildPayload(draft: WizardDraft): CreateTeamPayload {
   }
 
   if (draft.regionZone.trim()) {
+    payload.region_district = draft.regionZone.trim();
     payload.region_zone = draft.regionZone.trim();
+  }
+
+  if (draft.latitude !== null && draft.longitude !== null) {
+    payload.latitude = draft.latitude;
+    payload.longitude = draft.longitude;
+    payload.geocode_precision = draft.geocodePrecision;
   }
 
   payload.home_match_capability = getHomeCapability(draft.hasPrimaryVenue);
@@ -1370,10 +1734,12 @@ function buildPayload(draft: WizardDraft): CreateTeamPayload {
       name: draft.primaryVenue.name.trim(),
       region_state: draft.primaryVenue.regionState.trim() || null,
       region_city: draft.primaryVenue.regionCity.trim() || null,
-      region_zone: draft.primaryVenue.regionZone.trim() || null,
+      region_zone: draft.primaryVenue.addressDistrict.trim() || draft.primaryVenue.regionZone.trim() || null,
       address_line: draft.primaryVenue.addressLine.trim() || null,
       address_number: draft.primaryVenue.addressNumber.trim() || null,
       address_district: draft.primaryVenue.addressDistrict.trim() || null,
+      latitude: draft.primaryVenue.latitude,
+      longitude: draft.primaryVenue.longitude,
       postal_code: draft.primaryVenue.postalCode.trim() || null,
     };
   }
@@ -1439,8 +1805,22 @@ function hasPrimaryVenueLocation(draft: WizardDraft) {
   return Boolean(
     draft.primaryVenue.regionState.trim() ||
       draft.primaryVenue.regionCity.trim() ||
-      draft.primaryVenue.regionZone.trim(),
+      draft.primaryVenue.addressDistrict.trim(),
   );
+}
+
+function buildLocationSummary({
+  city,
+  district,
+  state,
+}: {
+  city: string;
+  district: string;
+  state: string;
+}) {
+  const cityState = [city.trim(), state.trim()].filter(Boolean).join(' - ');
+
+  return [cityState, district.trim()].filter(Boolean).join(' - ') || 'Localidade ainda nao definida.';
 }
 
 function SocialDraftField({
@@ -1865,6 +2245,13 @@ const styles = StyleSheet.create({
     lineHeight: typography.textStyles.input.lineHeight,
     minHeight: 50,
     paddingHorizontal: 16,
+  },
+  inlineSuggestionList: {
+    backgroundColor: defaultTheme.surface.input,
+    borderColor: defaultTheme.border.default,
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: 'hidden',
   },
   modalActions: {
     gap: 10,

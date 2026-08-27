@@ -1,9 +1,9 @@
 ---
 title: Match Operation Technical Contract
 status: Draft
-version: 1.12.0
+version: 1.14.0
 owner: Product Architecture
-last_update: 2026-07-13
+last_update: 2026-08-27
 related_documents:
   - ../Frontend/Screens/Lineup_And_Live_Operation.md
   - ../Frontend/Screens/Match_Scoreboard.md
@@ -52,6 +52,32 @@ Fechar o recorte tecnico da superficie operacional de partida, incluindo:
 - eventos podem ser salvos de forma parcial;
 - jogadores adversarios locais nao entram no dominio global de `persons/players`;
 - a memoria de adversario pertence ao time que registrou.
+
+## Estado implementado/prototipado em 2026-08-27
+
+- A agenda ja possui ponto de entrada `Pre-jogo`, mas a abertura persistida de `matches` por quadro ainda nao foi finalizada.
+- `TeamPreMatchSelectionScreen` e `TeamPreMatchLineupScreen` ja existem no app mobile como superficies de pre-jogo.
+- `TeamMatchLiveScreen` foi criada como tela visual da operacao ao vivo em evolucao.
+- `AppRoot.tsx` possui atalhos temporarios por query string para telas de desenvolvimento.
+- `devPreMatchSelectionShortcut.ts` e `devMatchLiveShortcut.ts` sao fontes locais temporarias e devem ser removidas quando a hidratacao real por API estiver pronta.
+- A base visual reutilizavel ja foi iniciada com:
+  - `PerspectiveCourt`;
+  - `CourtPlayerToken`;
+  - `useResponsiveCourtLayout`;
+  - `DiagonalSectionTitleBar`;
+  - `MatchupRibbon`;
+  - `AngledPersonBanner`;
+  - `PreMatchPlayerFrameCard`.
+- A posicao de atletas em quadra ja trabalha com coordenadas normalizadas da area logica da quadra, permitindo alternar a orientacao horizontal/vertical sem perder a posicao relativa.
+- A exibicao visual da area logica foi usada apenas para debug e deve permanecer desligada no uso normal.
+- A validacao de titulares/goleiro esta definida no frontend, mas ainda precisa ser conectada ao contrato persistido de `match_players` e `match_players_positions`.
+- A tela ao vivo aceita `matchId` por URL de desenvolvimento e busca lineup/eventos persistidos quando possivel.
+- A tela ao vivo ainda pode usar atalhos fakes quando aberta sem `matchId`.
+- A base de `match_events` ja foi criada em migration posterior e a tela pode semear eventos fakes em `__DEV__` quando a partida nao tiver eventos.
+- O placar, faltas, periodo e relogio sao derivados de `match_events` quando a partida possui eventos.
+- O antigo botao solto de `Reservas` foi substituido por um painel contextual com abas.
+- A area contextual atual alterna entre `Ritmo do jogo` e `Banco`.
+- O banco e calculado por um componente unico responsivo, com modos `wrappedRows`, `horizontalScroll` e `verticalScroll`.
 
 ## Enums novos ou consolidados
 
@@ -145,9 +171,22 @@ Fechar o recorte tecnico da superficie operacional de partida, incluindo:
 - `OperatorScopePanel`
   - configuracao de responsabilidades dos operadores da partida;
 - `MatchMomentumTimeline`
-  - `Timeline de pressão do jogo`;
-  - leitura visual de pressão e participação por eventos;
-  - deve usar `@shopify/react-native-skia` na área gráfica;
+  - `Ritmo do jogo`;
+  - leitura visual de eventos e posse explicita;
+  - implementacao atual usa `react-native-svg` na area grafica;
+  - pode evoluir para `@shopify/react-native-skia` se a performance/animacao exigir;
+- `MatchLiveContextPanel`
+  - painel com abas para conteudos operacionais da tela ao vivo;
+  - abas atuais: `Ritmo do jogo` e `Banco`;
+  - deve permitir novas abas futuras sem duplicar layouts por orientacao;
+- `MatchLiveBenchPanel`
+  - banco de reservas dentro do painel contextual;
+  - usa `PreMatchPlayerFrameCard`;
+  - mede a area disponivel e delega a distribuicao para `resolveBenchPanelLayout`;
+- `resolveBenchPanelLayout`
+  - retorna `wrappedRows`, `horizontalScroll` ou `verticalScroll`;
+  - evita scroll lateral quando a grade cabe no painel;
+  - em celular landscape, prioriza `verticalScroll`;
 - `MatchMomentumPlayerPickerSheet`
   - seletor de jogador para filtro da timeline;
 - `MatchMomentumEventPopover`
@@ -179,7 +218,7 @@ Fechar o recorte tecnico da superficie operacional de partida, incluindo:
 - `useMatchClockControl`
   - controla o cronometro no operador autorizado;
 - `useMatchMomentum`
-  - hidrata e atualiza a `Timeline de pressão do jogo`;
+  - hidrata e atualiza o `Ritmo do jogo`;
 - `useMatchMomentumPlayerFilter`
   - controla o filtro por jogador da timeline;
 - `useGuestPlayerQuickCreate`
@@ -193,6 +232,12 @@ Fechar o recorte tecnico da superficie operacional de partida, incluindo:
 - o contrato também deve suportar entrada de atleta atrasado ou avulso durante a partida;
 - o ponto visual final dentro da prancheta ainda pode evoluir;
 - por ora, o contrato já deve permitir essa ação também a partir da área de banco.
+- a busca do cadastro rapido de avulso deve evitar duplicidade de identidade:
+  - nao deve retornar pessoas/atletas ja vinculados ao time como `team_members` ativos;
+  - deve retornar historico avulso do proprio time quando existir `match_players` com `is_team_player = false`;
+  - deve retornar usuarios globais do app que ainda nao estejam vinculados ao time;
+  - nao deve retornar `persons` globais sem `user` e sem historico avulso no time.
+- ao selecionar um resultado global, o salvamento deve reaproveitar `person/player` por `selected_person_id` e `selected_player_id`, sem criar uma nova identidade.
 
 ## Endpoints novos ou consolidados
 
@@ -464,15 +509,17 @@ Entrega esperada:
 - operadores por familia de evento;
 - revisao ampla controlada.
 
-### Fase técnica 7.5: Timeline de pressão do jogo
+### Fase técnica 7.5: Ritmo do jogo
 
 Objetivo:
 
-- entregar leitura visual de momentum durante a partida sem criar nova fonte factual.
+- entregar leitura visual de eventos e posse explicita durante a partida sem criar nova fonte factual.
 
 Escopo:
 
 - `MatchMomentumTimeline`
+- `MatchLiveContextPanel`
+- `MatchLiveBenchPanel`
 - `MatchMomentumPlayerPickerSheet`
 - `MatchMomentumEventPopover`
 - `useMatchMomentum`
@@ -481,14 +528,17 @@ Escopo:
 
 Entrega esperada:
 
-- timeline visível por padrão na versão vertical de `Momento do jogo`;
-- timeline aberta por overlay na versão horizontal;
+- painel contextual visivel na tela de `Momento do jogo`;
+- aba `Ritmo do jogo` como leitura padrao do grafico;
+- aba `Banco` usando os cards dos reservas;
 - filtros por tipo de evento;
 - filtro por jogador;
 - detalhe curto do lance ao tocar em marcador;
 - suporte a eventos pendentes locais com estado visual discreto;
 - atualização por realtime;
 - uso do heartbeat apenas como base de confiança temporal dos eventos.
+- posse de bola derivada exclusivamente de `POSSESSION_CHANGE`;
+- eventos discretos como chute, gol, falta, defesa e drible nao podem alterar a posse.
 
 ### Fase tecnica 8: Revisao por video
 

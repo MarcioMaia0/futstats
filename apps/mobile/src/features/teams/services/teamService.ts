@@ -27,6 +27,7 @@ export type TeamSquadGenderCategory = 'MALE' | 'FEMALE' | 'MIXED' | 'NOT_APPLICA
 export type TeamSquadStatus = 'ACTIVE' | 'INACTIVE' | 'ARCHIVED';
 
 export type HomeMatchCapability = 'HAS_HOME_VENUE' | 'NO_HOME_VENUE' | 'NOT_DEFINED_YET';
+export type TeamGeocodePrecision = 'CITY' | 'DISTRICT' | 'VENUE';
 
 export type SocialPlatform = 'YOUTUBE' | 'INSTAGRAM' | 'TIKTOK';
 export type ApprovedMembershipMode =
@@ -116,6 +117,15 @@ export type TeamJoinSearchItem = {
   team_id: string;
 };
 
+export type TeamThemeCopySearchItem = {
+  crest_url: string | null;
+  id: string;
+  location_label: string | null;
+  name: string;
+  slug: string;
+  theme: TeamExperienceThemeOverrides | null;
+};
+
 export type TeamJoinRequestResult = {
   join_request: {
     id: string;
@@ -132,9 +142,23 @@ export type TeamJoinRequestResult = {
   };
 };
 
+export type TeamLocationSearchItem = {
+  crest_url: string | null;
+  distance_km: number;
+  geocode_precision: TeamGeocodePrecision | null;
+  id: string;
+  location_label: string | null;
+  name: string;
+  region_city: string | null;
+  region_district: string | null;
+  region_state: string | null;
+  region_zone: string | null;
+  slug: string;
+};
+
 export type CreatedTeamResult = {
   membership: {
-    role: 'DIRECTOR';
+    role: 'PRESIDENT';
     team_member_id: string;
   };
   team: TeamSummary;
@@ -148,7 +172,11 @@ export type CreateTeamPayload = {
   founded_year?: number | null;
   region_state?: string | null;
   region_city?: string | null;
+  region_district?: string | null;
   region_zone?: string | null;
+  geocode_precision?: TeamGeocodePrecision | null;
+  latitude?: number | null;
+  longitude?: number | null;
   first_color?: string | null;
   second_color?: string | null;
   third_color?: string | null;
@@ -164,6 +192,8 @@ export type CreateTeamPayload = {
     address_line?: string | null;
     address_number?: string | null;
     address_district?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
     postal_code?: string | null;
     external_place_provider?: string | null;
     external_place_id?: string | null;
@@ -177,6 +207,7 @@ export type CreateTeamPayload = {
 
 export type SaveTeamSettingsPayload = {
   commentsEnabled: boolean;
+  crestUploadToken?: string | null;
   defaultPublishTeamEvents: boolean;
   firstColor?: string | null;
   modalityFrameCounts?: ModalityFrameCounts;
@@ -298,7 +329,7 @@ export async function createTeam(payload: CreateTeamPayload): Promise<CreatedTea
   };
 }
 
-export async function fetchFirstManagedTeam(personId: string): Promise<TeamSummary | null> {
+export async function fetchFirstManagedTeam(personId: string, options: { isAppAdmin?: boolean } = {}): Promise<TeamSummary | null> {
   const { data: membership, error: membershipError } = await supabase
     .from('team_members')
     .select('team_id')
@@ -312,7 +343,24 @@ export async function fetchFirstManagedTeam(personId: string): Promise<TeamSumma
     throw membershipError;
   }
 
-  if (!membership?.team_id) {
+  let teamId = membership?.team_id ?? null;
+
+  if (!teamId && options.isAppAdmin) {
+    const { data: firstTeam, error: firstTeamError } = await supabase
+      .from('teams')
+      .select('id')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+
+    if (firstTeamError) {
+      throw firstTeamError;
+    }
+
+    teamId = firstTeam?.id ?? null;
+  }
+
+  if (!teamId) {
     return null;
   }
 
@@ -321,7 +369,7 @@ export async function fetchFirstManagedTeam(personId: string): Promise<TeamSumma
     .select(
       'id, name, slug, crest_media_id, founded_day, founded_month, founded_year, home_match_capability, region_state, region_city, region_zone, primary_venue_id, first_color, second_color, third_color',
     )
-    .eq('id', membership.team_id)
+    .eq('id', teamId)
     .maybeSingle();
 
   if (teamError) {
@@ -335,7 +383,7 @@ export async function fetchFirstManagedTeam(personId: string): Promise<TeamSumma
   const { data: modalitiesRows, error: modalitiesError } = await supabase
     .from('team_modalities')
     .select('modality, default_match_frame_count')
-    .eq('team_id', membership.team_id)
+    .eq('team_id', teamId)
     .order('modality', { ascending: true });
 
   if (modalitiesError) {
@@ -347,7 +395,7 @@ export async function fetchFirstManagedTeam(personId: string): Promise<TeamSumma
     .select(
       'comments_enabled, default_publish_team_events, public_feed_enabled, reactions_enabled, ui_accent_on_primary_color, ui_accent_primary_color, ui_border_default_color, ui_surface_base_color, ui_surface_card_color, ui_text_muted_color, ui_text_primary_color',
     )
-    .eq('team_id', membership.team_id)
+    .eq('team_id', teamId)
     .maybeSingle();
 
   if (teamSettingsError) {
@@ -394,6 +442,58 @@ export async function fetchFirstManagedTeam(personId: string): Promise<TeamSumma
     settings: buildTeamSettings(teamSettingsRow),
     theme: buildTeamThemeOverrides(teamSettingsRow),
   };
+}
+
+export async function fetchTeamSummaryBySlugOrName({
+  name,
+  slugCandidates,
+}: {
+  name?: string | null;
+  slugCandidates?: string[];
+}): Promise<TeamSummary | null> {
+  const normalizedSlugCandidates = uniqueValues((slugCandidates ?? []).map((slug) => slug.trim()).filter(Boolean));
+
+  if (normalizedSlugCandidates.length) {
+    const { data: teamRow, error: teamError } = await supabase
+      .from('teams')
+      .select('id')
+      .in('slug', normalizedSlugCandidates)
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+
+    if (teamError) {
+      throw teamError;
+    }
+
+    if (teamRow?.id) {
+      return fetchTeamSummary(teamRow.id);
+    }
+  }
+
+  const normalizedName = name?.trim() ?? '';
+
+  if (!normalizedName) {
+    return null;
+  }
+
+  const { data: teamRows, error: teamError } = await supabase
+    .from('teams')
+    .select('id, name')
+    .ilike('name', `%${escapeIlikePattern(normalizedName)}%`)
+    .order('created_at', { ascending: true })
+    .limit(5);
+
+  if (teamError) {
+    throw teamError;
+  }
+
+  const normalizedNeedle = normalizeSearchText(normalizedName);
+  const matchingTeam = (teamRows ?? []).find((team) => normalizeSearchText(team.name).includes(normalizedNeedle))
+    ?? teamRows?.[0]
+    ?? null;
+
+  return matchingTeam?.id ? fetchTeamSummary(matchingTeam.id) : null;
 }
 
 export async function searchTeamsForJoin(query: string, limit = 10): Promise<TeamJoinSearchItem[]> {
@@ -497,6 +597,128 @@ export async function searchTeamsForJoin(query: string, limit = 10): Promise<Tea
   });
 }
 
+export async function searchTeamsForThemeCopy(query: string, limit = 10): Promise<TeamThemeCopySearchItem[]> {
+  const normalizedQuery = query.trim();
+
+  if (normalizedQuery.length < 2) {
+    return [];
+  }
+
+  const safeLimit = Math.max(1, Math.min(limit, 20));
+  const { data: teamRows, error: teamsError } = await supabase
+    .from('teams')
+    .select('id, name, slug, crest_media_id, region_state, region_city, region_zone')
+    .ilike('name', `%${escapeIlikePattern(normalizedQuery)}%`)
+    .order('name', { ascending: true })
+    .limit(safeLimit);
+
+  if (teamsError) {
+    throw teamsError;
+  }
+
+  const rows = (teamRows ?? []) as TeamSearchRow[];
+
+  if (!rows.length) {
+    return [];
+  }
+
+  const teamIds = uniqueValues(rows.map((team) => team.id));
+  const crestMediaIds = uniqueValues(rows.map((team) => team.crest_media_id).filter(Boolean) as string[]);
+
+  const [
+    { data: settingsRows, error: settingsError },
+    { data: mediaRows, error: mediaError },
+  ] = await Promise.all([
+    supabase
+      .from('team_settings')
+      .select('team_id, ui_accent_on_primary_color, ui_accent_primary_color, ui_border_default_color, ui_surface_base_color, ui_surface_card_color, ui_text_muted_color, ui_text_primary_color')
+      .in('team_id', teamIds),
+    crestMediaIds.length
+      ? supabase
+          .from('media_assets')
+          .select('id, public_url')
+          .in('id', crestMediaIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  if (settingsError) {
+    throw settingsError;
+  }
+
+  if (mediaError) {
+    throw mediaError;
+  }
+
+  const settingsByTeamId = new Map(((settingsRows ?? []) as Array<TeamThemeSettingsRow & { team_id: string }>).map((row) => [row.team_id, row]));
+  const mediaById = new Map(((mediaRows ?? []) as Array<{ id: string; public_url: string | null }>).map((media) => [media.id, media.public_url]));
+
+  return rows.map((team) => ({
+    crest_url: team.crest_media_id ? mediaById.get(team.crest_media_id) ?? null : null,
+    id: team.id,
+    location_label: buildTeamLocationLabel(team),
+    name: team.name,
+    slug: team.slug,
+    theme: buildTeamThemeOverrides(settingsByTeamId.get(team.id) ?? null),
+  }));
+}
+
+export async function searchTeamsByLocation({
+  latitude,
+  limit = 20,
+  longitude,
+  radiusKm = 25,
+}: {
+  latitude: number;
+  limit?: number;
+  longitude: number;
+  radiusKm?: number;
+}): Promise<TeamLocationSearchItem[]> {
+  const safeLimit = Math.max(1, Math.min(limit, 50));
+  const safeRadiusKm = Math.max(1, Math.min(radiusKm, 200));
+  const { data, error } = await supabase.rpc('search_teams_by_location', {
+    p_latitude: latitude,
+    p_limit: safeLimit,
+    p_longitude: longitude,
+    p_radius_km: safeRadiusKm,
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  return (data ?? []) as TeamLocationSearchItem[];
+}
+
+export async function isCurrentUserTeamManager(teamId: string): Promise<boolean> {
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+
+  if (authError) {
+    throw authError;
+  }
+
+  const userId = authData.user?.id;
+
+  if (!userId) {
+    return false;
+  }
+
+  const { data, error } = await supabase
+    .from('user_team_roles')
+    .select('id')
+    .eq('team_id', teamId)
+    .eq('user_id', userId)
+    .in('role', ['DIRECTOR', 'PRESIDENT'])
+    .is('revoked_at', null)
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  return Boolean(data);
+}
+
 export async function getCurrentPersonGender(): Promise<PersonGender | null> {
   const mePayload = (await getMe()) as MePayload;
 
@@ -562,6 +784,7 @@ export async function saveTeamSettings(teamId: string, payload: SaveTeamSettings
     throw new Error('Informe o nome do time.');
   }
 
+  const crestMedia = await resolveTeamCrestUploadToken(payload.crestUploadToken);
   const normalizedModalities = normalizeModalities(payload.modalities);
   const { data: existingModalitiesRows, error: existingModalitiesError } = await supabase
     .from('team_modalities')
@@ -577,6 +800,7 @@ export async function saveTeamSettings(teamId: string, payload: SaveTeamSettings
   const { error: teamError } = await supabase
     .from('teams')
     .update({
+      ...(crestMedia ? { crest_media_id: crestMedia.id } : {}),
       first_color: normalizeOptionalText(payload.firstColor),
       name: normalizedName,
       second_color: normalizeOptionalText(payload.secondColor),
@@ -586,6 +810,10 @@ export async function saveTeamSettings(teamId: string, payload: SaveTeamSettings
 
   if (teamError) {
     throw teamError;
+  }
+
+  if (crestMedia) {
+    await promoteTeamCrestMedia(crestMedia.id, teamId, crestMedia.metadata);
   }
 
   const settingsPayload = {
@@ -652,6 +880,74 @@ export async function saveTeamSettings(teamId: string, payload: SaveTeamSettings
   }
 
   return savedTeam;
+}
+
+async function resolveTeamCrestUploadToken(uploadToken?: string | null): Promise<{ id: string; metadata: Record<string, unknown> } | null> {
+  const normalizedToken = uploadToken?.trim() ?? '';
+
+  if (!normalizedToken) {
+    return null;
+  }
+
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+
+  if (authError) {
+    throw authError;
+  }
+
+  const userId = authData.user?.id;
+
+  if (!userId) {
+    throw new Error('AUTH_REQUIRED');
+  }
+
+  const { data, error } = await supabase
+    .from('media_assets')
+    .select('id, metadata')
+    .eq('upload_token', normalizedToken)
+    .eq('owner_user_id', userId)
+    .eq('domain', 'TEAMS')
+    .eq('purpose', 'TEAM_CREST')
+    .eq('is_temporary', true)
+    .is('consumed_at', null)
+    .in('status', ['TEMPORARY', 'UPLOADED'])
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  if (!data?.id) {
+    throw new Error('TEAM_CREST_UPLOAD_INVALID');
+  }
+
+  return {
+    id: data.id as string,
+    metadata: isRecord(data.metadata) ? data.metadata : {},
+  };
+}
+
+async function promoteTeamCrestMedia(mediaId: string, teamId: string, metadata: Record<string, unknown>) {
+  const { error } = await supabase
+    .from('media_assets')
+    .update({
+      consumed_at: new Date().toISOString(),
+      is_temporary: false,
+      metadata: {
+        ...metadata,
+        team_id: teamId,
+      },
+      status: 'READY',
+    })
+    .eq('id', mediaId);
+
+  if (error) {
+    throw error;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
 export async function fetchTeamVenues(teamId: string, primaryVenueId?: string | null): Promise<TeamVenue[]> {
@@ -1432,6 +1728,19 @@ function normalizeModalities(modalities: SportModality[]) {
 
 function uniqueValues<TValue extends string>(values: TValue[]) {
   return Array.from(new Set(values));
+}
+
+function escapeIlikePattern(value: string) {
+  return value.replace(/[%_\\]/g, (match) => `\\${match}`);
+}
+
+function normalizeSearchText(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/['’`´]/g, '')
+    .toLowerCase()
+    .trim();
 }
 
 function buildTeamSquadContextKey(

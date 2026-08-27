@@ -1,4 +1,4 @@
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Text, TextInput, View } from 'react-native';
 
 import {
   getAgeCategoryLabel,
@@ -20,6 +20,7 @@ type JoinRequestPlayerContextSelectorProps = {
   availableSquads: TeamSquad[];
   frameCounts: ModalityFrameCounts;
   hookId?: string;
+  onChangeJerseyNumber: (squad: TeamSquad, value: string) => void;
   onSelectFrameType: (squad: TeamSquad, frameType: ApprovalPlayerFrameChoice) => void;
   onSelectModality: (modality: SportModality) => void;
   sportContexts: Partial<Record<string, ApprovalPlayerSportContext>>;
@@ -38,6 +39,7 @@ export function JoinRequestPlayerContextSelector({
   availableSquads,
   frameCounts,
   hookId = 'notifications-modal-player-context-selector',
+  onChangeJerseyNumber,
   onSelectFrameType,
   onSelectModality,
   sportContexts,
@@ -141,6 +143,29 @@ export function JoinRequestPlayerContextSelector({
                     <Text className="text-center text-sm leading-3" style={{ color: theme.textMuted }} {...hookProps(`notifications-modal-text-player-squad-${squad.id}-frame-label`)}>
                       Quadro
                     </Text>
+
+                    {sportContext ? (
+                      <View className="gap-2" {...hookProps(`notifications-modal-container-player-squad-${squad.id}-jersey-number`)}>
+                        <Text className="text-sm font-bold uppercase leading-3" style={{ color: theme.accentPrimary }}>
+                          Camisa
+                        </Text>
+                        <TextInput
+                          className="min-h-[42px] w-[88px] rounded-lg border px-3 text-lg"
+                          keyboardType="number-pad"
+                          onChangeText={(value) => onChangeJerseyNumber(squad, value.replace(/[^0-9]/g, ''))}
+                          placeholder="10"
+                          placeholderTextColor={theme.textMuted}
+                          style={{
+                            backgroundColor: theme.surfaceBase,
+                            borderColor: theme.borderDefault,
+                            borderWidth: 1,
+                            color: theme.textPrimary,
+                          }}
+                          value={sportContext.jerseyNumber ?? ''}
+                          {...hookProps(`notifications-modal-input-player-squad-${squad.id}-jersey-number`)}
+                        />
+                      </View>
+                    ) : null}
                   </View>
                 );
               })}

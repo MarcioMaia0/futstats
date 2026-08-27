@@ -148,6 +148,16 @@ export async function getMe() {
   return data;
 }
 
+export async function isCurrentUserAppAdmin() {
+  const { data, error } = await supabase.rpc('is_app_admin');
+
+  if (error) {
+    throw error;
+  }
+
+  return data === true;
+}
+
 export async function completeStartPathChoice(choice: StartPathChoice) {
   const { data, error } = await supabase.rpc('complete_start_path_choice', {
     p_choice: choice,

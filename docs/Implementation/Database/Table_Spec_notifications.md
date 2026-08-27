@@ -37,6 +37,53 @@ Especificar a tabela `notifications` para avisos in-app direcionados a usuários
 - push pode existir depois como projeção complementar, sem alterar a tabela base;
 - `payload` deve guardar contexto mínimo para a UI resolver o destino ou exibir resumo do evento.
 
+## Push notification
+
+Atualizado em 2026-08-03:
+
+- `notifications` continua sendo a fonte da notificacao in-app.
+- Push e uma projecao complementar e assincrona.
+- A criacao via `create_notification(...)` tambem cria item idempotente em `notification_push_outbox`.
+- A outbox nao deve ser acessada diretamente pelo app; RLS fica ativo com policies explicitas de negacao para `authenticated`.
+- `user_push_tokens` guarda tokens Expo por usuario/dispositivo e pode ser mantida pelo usuario autenticado via RPC.
+- A Edge Function `process-notification-push` reivindica itens pendentes da outbox, envia para Expo Push API e marca `SENT`, `FAILED` ou `SKIPPED`.
+- Falha de push nao deve desfazer a transacao de negocio que criou a notificacao.
+
+### Tabelas complementares
+
+- `user_push_tokens`
+  - `user_id` referencia `public.users(id)`;
+  - `provider` inicial: `EXPO`;
+  - `token` e unico por provider;
+  - `platform`: `IOS`, `ANDROID`, `WEB` ou `UNKNOWN`;
+  - `enabled`, `last_seen_at`, `disabled_at` e `disabled_reason` controlam validade operacional do token.
+- `notification_push_outbox`
+  - `notification_id` referencia `notifications(id)`;
+  - `recipient_user_id` replica o destinatario para processamento;
+  - `status`: `PENDING`, `PROCESSING`, `SENT`, `FAILED`, `SKIPPED`;
+  - `attempts`, `next_attempt_at`, `last_attempt_at`, `error_code` e `error_message` suportam retry e diagnostico.
+
+### RPCs
+
+- `upsert_my_push_token(jsonb)`: registra ou reativa o token Expo do usuario autenticado.
+- `disable_my_push_token(text, text)`: desativa token do proprio usuario, usado em logout ou revogacao local.
+- `enqueue_notification_push(uuid)`: helper interno para criar outbox a partir de `notifications`.
+- `claim_notification_push_outbox(integer)`: RPC operacional para Edge Function reivindicar lote pendente.
+- `complete_notification_push_outbox(uuid, text, text, text, timestamptz)`: RPC operacional para concluir processamento.
+- `disable_push_tokens(text, text[], text)`: RPC operacional para desativar tokens rejeitados pelo provider.
+
+### Payload push
+
+O push deve receber `sound = default` e `data` contendo no minimo:
+
+```json
+{
+  "notification_id": "uuid",
+  "type": "MATCH_REMINDER",
+  "action_url": "/team-schedule?scheduled_match_id=uuid"
+}
+```
+
 ## Enums iniciais
 
 - `notification_type`

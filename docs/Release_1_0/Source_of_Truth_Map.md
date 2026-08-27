@@ -1,9 +1,9 @@
 ---
 title: Source of Truth Map
 status: Approved
-version: 1.4.0
+version: 1.6.0
 owner: Product Architecture
-last_update: 2026-07-14
+last_update: 2026-08-25
 related_documents:
   - ../Documentation_Index.md
   - ../Product/Product_Overview.md
@@ -17,6 +17,7 @@ related_documents:
   - ../Frontend/Screens/Welcome.md
   - ../Frontend/Screens/Complete_Profile.md
   - ../Frontend/Screens/Start_Path_Selection.md
+  - ../Frontend/Screens/Team_Schedule.md
   - ../Frontend/Reusable_Building_Blocks.md
   - ../Implementation/Database/Table_Spec_users.md
   - ../API/Teams_API.md
@@ -68,9 +69,10 @@ Definir onde cada assunto deve ser documentado e como diferenciar fonte canônic
 | Papéis de gestão do time | `Implementation/Database/Table_Spec_user_team_roles.md` |
 | Configurações do time | `Implementation/Database/Table_Spec_team_settings.md` |
 | Redes sociais do time | `Implementation/Database/Table_Spec_team_social_connections.md` |
-| Agenda de jogos | `API/Scheduled_Matches_API.md` + `Implementation/Database/Table_Spec_scheduled_matches.md` |
+| Agenda de jogos | `Frontend/Screens/Team_Schedule.md` + `API/Scheduled_Matches_API.md` + `Implementation/Database/Table_Spec_scheduled_matches.md` |
 | Resposta de presença | `Implementation/Database/Table_Spec_match_attendance_responses.md` |
 | Partida operacional | `API/Matches_API.md` + `Implementation/Database/Table_Spec_matches.md` |
+| Superficie de pre-jogo, escalacao e jogo ao vivo | `Frontend/Screens/Lineup_And_Live_Operation.md` + `Implementation/Match_Operation_Technical_Contract.md` + `Frontend/Match_Operation_Reusables.md` |
 | Escalação e atletas relacionados | `Implementation/Database/Table_Spec_match_players.md` |
 | Eventos e scout da partida | `Implementation/Database/Table_Spec_match_events.md` |
 | Substituições | `Implementation/Database/Table_Spec_match_substitutions.md` |

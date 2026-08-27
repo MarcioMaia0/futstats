@@ -1,9 +1,9 @@
 ---
 title: Screen: Lineup And Live Operation
 status: Draft
-version: 1.11.0
+version: 1.13.0
 owner: Product Architecture
-last_update: 2026-07-13
+last_update: 2026-08-27
 related_documents:
   - ../../Domain/Matches.md
   - ../../Implementation/Core_Flows/Advanced_Match_Implementation.md
@@ -30,6 +30,82 @@ Servir como superficie operacional unica para:
 - atletas em quadra representados por avatar circular com numero da camisa;
 - rolagem vertical no container externo quando a quantidade de cards exigir;
 - estrutura pensada para celular e tablet, sem impedir uso em desktop.
+
+## Estado implementado em 2026-08-27
+
+### Pre-selecao
+
+- `TeamPreMatchSelectionScreen` existe como primeira tela do fluxo de pre-jogo.
+- O topo usa contexto do jogo, confronto e titulo de secao.
+- O tecnico aparece em banner proprio com avatar inclinado e botao de edicao.
+- O modal de tecnico usa o padrao flutuante do app e lista apenas integrantes elegiveis ao contexto da partida.
+- Os atletas usam `PreMatchPlayerFrameCard`, com moldura visual em `apps/mobile/src/assets/player-frames`.
+- O fallback visual de atleta usa `fallback-player-athlete.png`.
+- A acao de adicionar atleta usa o fluxo rapido no contexto da partida.
+
+### Escalacao de titulares
+
+- `TeamPreMatchLineupScreen` existe como tela de montagem dos titulares.
+- A tela possui variacoes responsivas para celular/tablet e portrait/landscape.
+- O layout principal deve evitar rolagem; a quadra e calculada com base no espaco disponivel da tela.
+- A quadra reutilizavel e `PerspectiveCourt`.
+- O token circular em quadra e `CourtPlayerToken`.
+- O hook global de responsividade da quadra e `useResponsiveCourtLayout`.
+- Atleta arrastado do banco para a quadra vira token circular e o card do banco fica invisivel mantendo o espaco original.
+- Atleta em quadra pode ser reposicionado sem duplicar token durante o arrasto.
+- A posicao do atleta e armazenada em coordenadas normalizadas da quadra, para preservar a posicao visual ao alternar quadra horizontal/vertical.
+- A area logica da quadra pode ser exibida apenas como debug visual; no uso normal ela deve ficar invisivel.
+
+### Validacoes da escalacao
+
+- O botao `Continuar` so deve ficar ativo quando a quantidade minima de titulares da modalidade for atingida.
+- Para `FUTSAL`, o minimo inicial e `5`.
+- Para `FIELD`, o minimo inicial e `11`.
+- Para `SOCIETY`, o minimo inicial e `6`, com possibilidade futura de configuracao operacional.
+- A escalacao precisa ter exatamente um goleiro definido.
+- Ao posicionar um atleta que tenha posicao de goleiro no contexto da partida, se ainda nao existir goleiro confirmado, a UI deve perguntar se ele sera o goleiro da partida.
+- Se o usuario tentar continuar sem goleiro, a UI deve abrir modal obrigando a escolha entre os titulares em quadra.
+
+### Cadastro rapido no contexto da partida
+
+- O fluxo rapido pode ser aberto tanto na pre-selecao quanto na escalacao.
+- O default e tratar o cadastro como avulso ate decisao explicita.
+- O campo de genero nao aparece; o genero vem da configuracao da partida.
+- O card `Usar na partida atual` nao aparece; abrir o fluxo a partir da partida ja implica uso no jogo atual.
+- Modalidade, categoria, genero e quadro nao sao escolhidos manualmente nesse fluxo; sao herdados do jogo.
+- A busca por nome, apelido e `@username` deve evitar duplicidade:
+  - excluir pessoas/atletas ja vinculados ao time;
+  - incluir historico avulso do proprio time;
+  - incluir usuarios globais ainda nao vinculados ao time;
+  - excluir `persons` globais sem `user` e sem historico avulso no time.
+
+### Momento do jogo
+
+- `TeamMatchLiveScreen` existe como tela visual da operacao ao vivo em evolucao.
+- O acesso temporario de desenvolvimento e:
+
+```text
+http://localhost:8081/?screen=matchLive
+```
+
+- Para desenvolvimento com dados persistidos, a tela tambem aceita:
+
+```text
+http://localhost:8081/?screen=matchLive&matchId=<MATCH_ID>
+```
+
+- A tela usa `matchId` para hidratar lineup e eventos do banco quando disponivel.
+- Sem `matchId`, a tela ainda pode usar atalhos fakes de desenvolvimento.
+- O topo mostra nomes, escudos, cronometro, placar, faltas e periodo.
+- A quadra reutiliza `PerspectiveCourt` e os atletas em quadra reutilizam `CourtPlayerToken`.
+- O grafico atual se chama `Ritmo do jogo`.
+- A area contextual da tela tem abas:
+  - `Ritmo do jogo`;
+  - `Banco`.
+- A aba `Ritmo do jogo` mostra filtros por evento e janelas de tempo `5m`, `10m` e `15m`.
+- A aba `Banco` mostra os reservas usando os mesmos cards visuais da pre-selecao/escalacao.
+- O antigo botao `Reservas` e a gaveta sobreposta deixaram de ser o padrao da tela ao vivo.
+- O placar/faltas/relogio sao derivados dos eventos persistidos quando `match_events` existe para a partida.
 
 ## Modos principais
 
@@ -264,27 +340,29 @@ Regras:
 - abrir microfluxos contextuais para registrar eventos;
 - aceitar operacao colaborativa com multiplos usuarios.
 
-### Timeline de pressão do jogo
+### Ritmo do jogo
 
 A versão vertical da tela de `Momento do jogo` deve usar a área inferior como leitura contextual da partida.
 
 Componente:
 
-- nome em português: `Timeline de pressão do jogo`
+- nome em português: `Ritmo do jogo`
 - nome técnico: `MatchMomentumTimeline`
-- fonte de dados: `GET /api/v1/matches/:match_id/momentum`
+- fonte de dados atual: `get_match_live_events(match_id)` / `match_events`
+- fonte agregada futura: `GET /api/v1/matches/:match_id/momentum`
 
 Objetivo:
 
-- mostrar se o próprio time está pressionando;
-- mostrar se o adversário está pressionando;
+- mostrar eventos recentes da partida;
+- mostrar a alternancia explicita de posse de bola quando houver evento `POSSESSION_CHANGE`;
 - permitir leitura rápida dos últimos `5`, `10` ou `15` minutos;
 - apoiar decisão do técnico durante o jogo;
 - gerar material de resenha e comparação entre jogadores depois da partida.
 
 Regras visuais:
 
-- a timeline aparece abaixo da quadra na versão vertical;
+- a leitura aparece na aba `Ritmo do jogo`;
+- a area contextual aparece abaixo da quadra em portrait e na lateral em landscape/tablet landscape;
 - deve manter a identidade dark premium do FUTSTATS;
 - não deve parecer dashboard corporativo;
 - o lado favorável ao próprio time aparece acima da linha central;
@@ -292,6 +370,9 @@ Regras visuais:
 - dourado representa o próprio time;
 - cinza ou vermelho discreto representa o adversário;
 - a leitura deve ser visual e rápida, sem excesso de números.
+- eventos discretos e posse de bola sao camadas visuais diferentes;
+- eventos discretos nao devem alterar a posse de bola.
+- A posse deve ser derivada apenas de eventos explicitos de `POSSESSION_CHANGE`.
 
 Filtros obrigatórios:
 
@@ -336,16 +417,30 @@ Detalhe do evento:
 
 Relação com reservas:
 
-- a aba `Reservas` continua presente na base da tela;
-- ao abrir `Reservas`, a gaveta de banco sobe por cima da timeline;
-- a timeline não deve impedir substituição ou adição de jogador atrasado.
+- a aba `Banco` compartilha a mesma area contextual com `Ritmo do jogo`;
+- a UI nao precisa mostrar grafico e banco ao mesmo tempo;
+- a timeline nao deve impedir substituicao ou adicao de jogador atrasado;
+- o banco deve usar o mesmo card visual da escalacao, preparando substituicoes por drag/drop.
+
+Banco de reservas na tela ao vivo:
+
+- deve ser um unico componente responsivo;
+- deve medir a area disponivel real antes de escolher a distribuicao dos cards;
+- deve alinhar cards no topo do container;
+- deve evitar rolagem quando todos os jogadores couberem;
+- deve usar multiplas linhas (`wrappedRows`) quando houver largura e altura suficientes;
+- deve usar rolagem horizontal quando o painel for largo e baixo;
+- deve usar rolagem vertical em celular landscape, onde o painel lateral estreito favorece grade/lista vertical;
+- substituicoes futuras devem poder nascer de:
+  - arrastar jogador da quadra para o banco;
+  - arrastar jogador do banco para a quadra;
+  - confirmar a troca antes de persistir.
 
 Versão horizontal:
 
-- a timeline não deve ficar fixa por padrão;
-- deve existir um botão discreto, por exemplo `Pressão`;
-- ao tocar, a timeline abre como overlay sobre a quadra;
-- fechar o overlay devolve a tela para a operação principal.
+- a area contextual pode ficar na lateral quando houver largura suficiente;
+- em celular landscape, a aba `Banco` deve priorizar rolagem vertical;
+- se a largura futura nao permitir lateral, a area contextual pode voltar para padrao inferior/overlay conforme validacao visual.
 
 Atualização:
 

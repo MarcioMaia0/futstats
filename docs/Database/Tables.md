@@ -1,9 +1,9 @@
 ---
 title: Database Tables
 status: Draft
-version: 0.7.0
+version: 0.8.0
 owner: Product Architecture
-last_update: 2026-07-14
+last_update: 2026-07-30
 related_documents: []
 ---
 
@@ -13,37 +13,59 @@ related_documents: []
 
 Listar as principais tabelas previstas para o FUTSTATS e sua finalidade.
 
-> As colunas detalhadas de cada tabela estão em `../Implementation/Database/Table_Spec_*.md`. Este documento é um mapa de alto nível.
+> As colunas detalhadas de cada tabela estao em `../Implementation/Database/Table_Spec_*.md`. Este documento e um mapa de alto nivel.
 
 ## Identity
 
 ### accounts
 
-Camada conceitual de autenticação. Na implementação atual, corresponde a `auth.users` do Supabase, não a uma tabela própria em `public`.
+Camada conceitual de autenticacao. Na implementacao atual, corresponde a `auth.users` do Supabase, nao a uma tabela propria em `public`.
 
 ### users
 
-Representa a presença autenticada da pessoa dentro da plataforma.
+Representa a presenca autenticada da pessoa dentro da plataforma.
+
+### app_admins
+
+Representa administradores globais do app. Usuarios ativos nesta tabela podem atravessar restricoes normais de time para operacoes sensiveis previstas, como leitura de claims, aprovacao/rejeicao de consolidacoes e rollback administrativo.
 
 ### persons
 
-Representa a identidade canônica da pessoa, com ou sem conta no app.
+Representa a identidade canonica da pessoa, com ou sem conta no app. Inclui dados base como nome, apelido, avatar, genero e data de nascimento.
+
+Gestores podem editar nome, apelido e avatar de integrantes operacionais sem `public.users` vinculado via RPC de configuracao do integrante. Pessoas com usuario vinculado permanecem sob controle da propria conta.
 
 ### person_social_connections
 
-Representa os links sociais públicos da pessoa canônica, reutilizáveis por atleta, dirigente, comissão, técnico e outros papéis.
+Representa os links sociais publicos da pessoa canonica, reutilizaveis por atleta, dirigente, comissao, tecnico e outros papeis.
+
+### person_claim_requests
+
+Representa solicitacoes manuais de reivindicacao de uma pessoa operacional criada por um time.
+
+### person_claim_request_notifications
+
+Relaciona uma solicitacao de reivindicacao com as notificacoes individuais enviadas aos aprovadores.
+
+### person_claim_merges
+
+Representa uma consolidacao aplicada entre `source_person_id` e `target_person_id`, com subcaso esportivo opcional entre `source_player_id` e `target_player_id`.
+
+### person_claim_merge_items
+
+Guarda a trilha auditavel de itens alterados durante um merge, permitindo rollback administrativo futuro.
 
 ### user_preferences
 
-Preferências da experiência da pessoa no app.
+Preferencias da experiencia da pessoa no app, incluindo tema-base, overrides pessoais de tema, privacidade e exibicao de nome.
 
 ### user_team_roles
 
-Papéis contextuais de gestão ou participação interna do usuário autenticado no time.
+Papeis contextuais de gestao ou participacao interna do usuario autenticado no time.
 
 ### roles
 
-Reserva conceitual para futura evolução de papéis customizáveis, além do enum atual do produto.
+Reserva conceitual para futura evolucao de papeis customizaveis, alem do enum atual do produto.
 
 ## Teams
 
@@ -61,37 +83,65 @@ Representa as modalidades preferenciais declaradas pelo time, sem limitar partid
 
 ### team_players
 
-Representa o vínculo esportivo oficial entre integrante-atleta e time.
+Representa o vinculo esportivo oficial entre integrante-atleta e time.
 
 ### team_player_frame_defaults
 
-Pré-configuração logística de quadro por modalidade para leitura de presença e organização do elenco.
+Pre-configuracao logistica de quadro por modalidade para leitura de presenca e organizacao do elenco.
 
 ### team_staff_defaults
 
-Configuração padrão de staff do time, hoje focada em técnico por modalidade.
+Configuracao padrao de staff do time, hoje focada em tecnico por modalidade.
+
+### team_squads
+
+Representa categorias operacionais internas do time por modalidade, idade e genero.
+
+### team_squad_players
+
+Representa o vinculo de atletas com categorias operacionais do time.
+
+### team_squad_player_frame_assignments
+
+Representa em quais quadros um atleta atua dentro de uma categoria operacional do time.
+
+Tambem guarda o numero de camisa padrao daquele atleta naquele quadro.
+
+### team_squad_player_frame_positions
+
+Representa as posicoes do atleta em cada quadro de uma categoria operacional.
+
+### team_squad_staff_assignments
+
+Representa o vinculo de comissao, diretoria ou presidencia com categorias operacionais do time.
+
+### team_squad_staff_frame_assignments
+
+Representa funcoes da comissao por categoria e quadro, como tecnico do 1o ou 2o quadro.
+
+A UI atual usa `HEAD_COACH` para exibir tecnico por quadro no elenco.
 
 ### team_settings
 
-Configurações operacionais e de experiência do time.
+Configuracoes operacionais e de experiencia do time.
 
 ### team_social_connections
 
-Conexões sociais do time com plataformas externas.
+Conexoes sociais do time com plataformas externas.
 
 ### team_join_requests
 
-Solicitações para entrar em um time.
+Solicitacoes para entrar em um time.
 
 ### team_blocks
 
-Bloqueios de interação aplicados por gestores do time.
+Bloqueios de interacao aplicados por gestores do time.
 
 ## Players
 
 ### players
 
-Representa o perfil esportivo canônico do atleta.
+Representa o perfil esportivo canonico do atleta.
 
 ### player_modalities
 
@@ -99,11 +149,11 @@ Modalidades declaradas do atleta.
 
 ### player_positions
 
-Posições declaradas do atleta por modalidade.
+Posicoes declaradas do atleta por modalidade.
 
 ### player_match_statistics
 
-Projeção do desempenho factual do atleta por partida.
+Projecao do desempenho factual do atleta por partida.
 
 ### player_profile_summary
 
@@ -111,15 +161,15 @@ Resumo principal pronto para o topo do perfil do atleta.
 
 ### player_statistics_summary
 
-Agregação geral do atleta.
+Agregacao geral do atleta.
 
 ### player_statistics_by_modality
 
-Agregação do atleta por modalidade.
+Agregacao do atleta por modalidade.
 
 ### player_statistics_by_team_modality
 
-Agregação do atleta por time e modalidade.
+Agregacao do atleta por time e modalidade.
 
 ### player_timeline_items
 
@@ -131,15 +181,15 @@ Itens da galeria social do atleta.
 
 ### player_gallery_group_counters
 
-Contadores rápidos da galeria do atleta.
+Contadores rapidos da galeria do atleta.
 
 ### player_performance_series
 
-Série temporal pronta para gráficos do atleta.
+Serie temporal pronta para graficos do atleta.
 
 ### player_style_inference
 
-Inferência contextual do estilo de jogo do atleta.
+Inferencia contextual do estilo de jogo do atleta.
 
 ## Scheduled Matches
 
@@ -149,29 +199,29 @@ Representa o compromisso futuro de jogo antes da partida operacional.
 
 ### match_attendance_responses
 
-Respostas de presença ao compromisso agendado, por integrante do time.
+Respostas de presenca ao compromisso agendado, por integrante do time.
 
 ## Matches
 
 ### matches
 
-Representa a partida operacional. No estado atual, cada `match` já representa um quadro específico.
+Representa a partida operacional. No estado atual, cada `match` ja representa um quadro especifico.
 
 ### match_players
 
-Atletas relacionados à partida por time, inclusive avulsos.
+Atletas relacionados a partida por time, inclusive avulsos.
 
 ### match_players_positions
 
-Posições realmente usadas pelo atleta no contexto daquela partida.
+Posicoes realmente usadas pelo atleta no contexto daquela partida.
 
 ### match_staff
 
-Staff efetivo da partida, como técnico.
+Staff efetivo da partida, como tecnico.
 
 ### match_operator_assignments
 
-Distribuição de responsabilidades operacionais da partida entre usuários autenticados.
+Distribuicao de responsabilidades operacionais da partida entre usuarios autenticados.
 
 ### match_events
 
@@ -179,31 +229,31 @@ Linha fina de acontecimentos e scout contextual da partida.
 
 ### match_substitutions
 
-Substituições detalhadas da partida.
+Substituicoes detalhadas da partida.
 
 ### match_goals
 
-Camada operacional sensível de gols e leitura de placar.
+Camada operacional sensivel de gols e leitura de placar.
 
 ### match_opponent_players
 
-Elenco adversário contextual daquela partida.
+Elenco adversario contextual daquela partida.
 
 ### match_ratings
 
-Notas sociais e contextuais da partida para jogadores e técnico, separando `PEER` e `GENERAL`.
+Notas sociais e contextuais da partida para jogadores e tecnico, separando `PEER` e `GENERAL`.
 
 ### match_cards
 
-Cards compartilháveis gerados a partir da partida.
+Cards compartilhaveis gerados a partir da partida.
 
 ### match_status_history
 
-Possível evolução futura para trilha de estados da partida. Não é tabela canônica do estado atual.
+Possivel evolucao futura para trilha de estados da partida. Nao e tabela canonica do estado atual.
 
 ### match_links
 
-Possível evolução futura para relacionar partidas entre si. Não é tabela canônica do estado atual.
+Possivel evolucao futura para relacionar partidas entre si. Nao e tabela canonica do estado atual.
 
 ## Venues and Opponents
 
@@ -213,62 +263,62 @@ Locais, quadras e campos.
 
 ### local_opponents
 
-Adversários privados por time.
+Adversarios privados por time.
 
 ### local_opponent_players
 
-Jogadores adversários privados, reutilizáveis, ligados a um `local_opponent`.
+Jogadores adversarios privados, reutilizaveis, ligados a um `local_opponent`.
 
 ## Referees
 
 ### referees
 
-Cadastro mestre de árbitros formais.
+Cadastro mestre de arbitros formais.
 
 ### match_referees
 
-Arbitragem efetiva vinculada à partida, podendo ser formal, ad-hoc ou externa não identificada.
+Arbitragem efetiva vinculada a partida, podendo ser formal, ad-hoc ou externa nao identificada.
 
 ### referee_reviews
 
-Avaliações da atuação da arbitragem na partida.
+Avaliacoes da atuacao da arbitragem na partida.
 
 ## Social
 
 ### posts
 
-Publicações.
+Publicacoes.
 
 ### comments
 
-Comentários.
+Comentarios.
 
 ### reactions
 
-Reações.
+Reacoes.
 
 ### follows
 
-Relações de seguir entre usuários, times e atletas.
+Relacoes de seguir entre usuarios, times e atletas.
 
 ### media_assets
 
-Imagens e vídeos persistidos.
+Imagens e videos persistidos.
 
 ### notifications
 
-Notificações da plataforma.
+Notificacoes da plataforma.
 
 ### post_distribution_attempts
 
-Persistência operacional das tentativas de distribuição externa de posts.
+Persistencia operacional das tentativas de distribuicao externa de posts.
 
 ## Statistics
 
 ### metric_definitions
 
-Define métricas e semânticas analíticas.
+Define metricas e semanticas analiticas.
 
 ### statistics_snapshots
 
-Snapshots agregados prontos para leitura mais rápida.
+Snapshots agregados prontos para leitura mais rapida.

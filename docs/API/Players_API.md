@@ -3,7 +3,7 @@ title: Players API
 status: Draft
 version: 1.1.0
 owner: Product Architecture
-last_update: 2026-07-10
+last_update: 2026-07-29
 related_documents:
   - ./Statistics_API.md
   - ../Domain/Players.md
@@ -238,6 +238,58 @@ Atualiza as redes sociais públicas da pessoa vinculada ao atleta.
 
 ## POST /api/v1/players/:playerId/claim
 
+### Estado atual do contrato
+
+Este endpoint historico continua nomeado em torno de `players`, mas o contrato de produto atual deve ser interpretado como reivindicacao de `person` operacional.
+
+Regra que prevalece:
+
+- o destino canonico principal e `target_person_id`, a `persons.id` da pessoa real vinculada ao usuario autenticado;
+- a origem operacional principal e `source_person_id`;
+- `source_player_id` e `target_player_id` so entram quando a origem operacional tambem possui identidade esportiva;
+- se a pessoa real ainda nao possuir `player` e o claim exigir merge esportivo, o backend deve criar `target_player_id`;
+- dados cadastrais da pessoa real nao devem ser sobrescritos automaticamente por dados da origem operacional;
+- dados da origem devem ser reapontados para o destino, preservando historico anterior do destino;
+- a origem operacional deve ser desativada/inutilizada somente com trilha auditavel suficiente para rollback.
+
+Payload conceitual atualizado:
+
+```json
+{
+  "claim_mode": "MERGE_OPERATIONAL_PLAYER",
+  "source_person_id": "uuid-operational-person",
+  "source_player_id": "uuid-operational-player",
+  "team_id": "uuid-team"
+}
+```
+
+Modos atuais:
+
+- `CLAIM_PERSON_ONLY`
+- `MERGE_OPERATIONAL_PLAYER`
+
+Tabelas atuais que devem ser consideradas, conforme o tipo de origem:
+
+- `team_members`
+- `team_squad_staff_assignments`
+- `team_squad_staff_frame_assignments`
+- `team_players`
+- `team_squad_players`
+- `team_squad_player_frame_assignments`
+- `team_squad_player_frame_positions`
+- `team_player_frame_defaults` apenas como legado/fallback logistico por modalidade
+- `match_players`
+- `match_players_positions`
+- `match_attendance_responses`
+- `match_goals.player_id`
+- `match_goals.assist_player_id`
+- `match_ratings.target_player_id`
+- `match_ratings.target_match_player_id`
+- `player_modalities`
+- `player_positions`
+
+As regras abaixo, quando falarem apenas em `player`, devem ser lidas como subcaso esportivo do claim de `person` operacional.
+
 Inicia ou confirma o processo de reivindicação de um perfil de atleta por um usuário autenticado.
 
 Regra:
@@ -256,9 +308,9 @@ Regra:
 }
 ```
 
-### Modos iniciais
+### Modos legados
 
-- `CLAIM_ONLY`
+- `CLAIM_ONLY` deve ser tratado como alias legado de `CLAIM_PERSON_ONLY`.
 - `MERGE_OPERATIONAL_PLAYER`
 
 ### Regras de merge

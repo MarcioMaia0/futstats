@@ -1,18 +1,22 @@
 ---
 title: Teams Domain
 status: Draft
-version: 0.9.0
+version: 1.0.0
 owner: Product Architecture
-last_update: 2026-07-20
+last_update: 2026-07-29
 related_documents:
   - ../Frontend/Screens/Create_Team_Wizard.md
   - ../Frontend/Screens/Join_Team_Search.md
   - ../Frontend/Screens/Team_Settings.md
+  - ../Frontend/Screens/Team_Roster.md
   - ../Implementation/Database/Table_Spec_teams.md
   - ../Implementation/Database/Table_Spec_team_members.md
   - ../Implementation/Database/Table_Spec_team_players.md
   - ../Implementation/Database/Table_Spec_team_squads.md
   - ../Implementation/Database/Table_Spec_team_squad_players.md
+  - ../Implementation/Database/Table_Spec_team_squad_player_frame_assignments.md
+  - ../Implementation/Database/Table_Spec_team_squad_staff_assignments.md
+  - ../Implementation/Database/Table_Spec_team_squad_staff_frame_assignments.md
   - ../Implementation/Database/Table_Spec_user_team_roles.md
   - ../Implementation/Database/Table_Spec_venues.md
   - ../Implementation/Database/Table_Spec_team_social_connections.md
@@ -22,23 +26,23 @@ related_documents:
 
 ## Objetivo
 
-Definir times como unidade central de organização.
+Definir times como unidade central de organizacao.
 
 ## Regras
 
-1. Time pode ser criado com nome mínimo.
-2. Elenco completo não é obrigatório na criação.
-3. Cores oficiais do time são identidade do time, não tema pessoal do usuário.
-4. Histórico pertence ao time.
-5. Time pode ter adversários locais privados.
-6. Time pode ter múltiplos administradores.
-7. Quem cria o time vira integrante canônico do próprio time e recebe papel inicial `DIRECTOR`.
-8. O time só deve ser persistido ao concluir o fluxo de criação.
-9. Escudo, localidade, quadra principal, cores e presença social são dados progressivos, não bloqueios do primeiro valor operacional.
-10. O time pode declarar múltiplas modalidades preferenciais sem ficar limitado a elas.
-11. Capacidade de mando é atributo estrutural do time, não atributo de uma partida.
-12. Times maiores podem possuir categorias operacionais por modalidade, idade e gênero.
-13. Categoria operacional não é outro time; ela pertence ao time principal.
+1. Time pode ser criado com nome minimo.
+2. Elenco completo nao e obrigatorio na criacao.
+3. Cores oficiais do time sao identidade do time, nao tema pessoal do usuario.
+4. Historico pertence ao time.
+5. Time pode ter adversarios locais privados.
+6. Time pode ter multiplos administradores.
+7. Quem cria o time vira integrante canonico do proprio time e recebe papel inicial `PRESIDENT`.
+8. O time so deve ser persistido ao concluir o fluxo de criacao.
+9. Escudo, localidade, quadra principal, cores e presenca social sao dados progressivos, nao bloqueios do primeiro valor operacional.
+10. O time pode declarar multiplas modalidades preferenciais sem ficar limitado a elas.
+11. Capacidade de mando e atributo estrutural do time, nao atributo de uma partida.
+12. Times maiores podem possuir categorias operacionais por modalidade, idade e genero.
+13. Categoria operacional nao e outro time; ela pertence ao time principal.
 
 ## Casos de uso
 
@@ -53,28 +57,20 @@ Definir times como unidade central de organização.
 - `AddDirector`
 - `PromoteManagerRole`
 - `ConfigurePrivacy`
+- `ConfigureTeamRosterMember`
 
-## Observações de domínio
+## Observacoes de dominio
 
-- `PRESIDENT` e `DIRECTOR` têm o mesmo peso operacional no estado atual do produto.
-- A diferença entre esses papéis é de nomenclatura de negócio.
-- `COMMITTEE` representa integrante interno do time sem papel de gestão e sem identidade esportiva de jogador.
-- Quadra principal pode ser cadastrada na criação, mas continua opcional.
-- O time pode ter presença social externa vinculada para ampliar distribuição de eventos e conteúdo do próprio time.
-- A identidade oficial de cores do time pertence ao próprio `team`, usando a lógica de primeira, segunda e terceira cor.
+- `PRESIDENT` e o papel maximo de governanca do time.
+- `PRESIDENT` tem acesso administrativo a todas as modalidades, categorias, generos e quadros do time.
+- `DIRECTOR` e `COMMITTEE` sao papeis operacionais que podem variar por modalidade, categoria e genero.
+- `COMMITTEE` representa integrante interno do time sem papel de gestao global.
+- Quadra principal pode ser cadastrada na criacao, mas continua opcional.
+- O time pode ter presenca social externa vinculada para ampliar distribuicao de eventos e conteudo do proprio time.
+- A identidade oficial de cores do time pertence ao proprio `team`, usando a logica de primeira, segunda e terceira cor.
 - A forma como o app aplica essas cores visualmente pertence a `team_settings`.
-- O domínio deve distinguir:
-  - criação mínima do time;
-  - completude operacional do time.
-- O dominio deve distinguir:
-  - pertencimento base ao time;
-  - vinculo esportivo;
-  - participação em categoria operacional;
-  - papel de gestao.
-- `home_match_capability` deve aceitar:
-  - `HAS_HOME_VENUE`
-  - `NO_HOME_VENUE`
-  - `NOT_DEFINED_YET`
+- O dominio deve distinguir criacao minima do time e completude operacional do time.
+- `home_match_capability` deve aceitar `HAS_HOME_VENUE`, `NO_HOME_VENUE` e `NOT_DEFINED_YET`.
 
 ## Regra de pertencimento ao time
 
@@ -88,8 +84,11 @@ Definir times como unidade central de organização.
   - `team_members`
   - `team_players`
   - `team_squad_players`
+  - `team_squad_player_frame_assignments`
+  - `team_squad_player_frame_positions`
   - `user_team_roles`
   - `team_squad_staff_assignments`
+  - `team_squad_staff_frame_assignments`
 - Nem todo `team_member` e jogador.
 - Nem todo `team_member` e gestao.
 - Se a pessoa for jogador:
@@ -97,146 +96,143 @@ Definir times como unidade central de organização.
   - o vinculo esportivo do time nasce em `team_players`.
 - Se a pessoa nao tiver `player`, ela pode continuar como integrante do time, mas nao como jogador.
 
+## Regra de leitura de funcoes internas
+
+- Para governanca, permissao global e notificacoes de gestao, usar `user_team_roles`.
+- Para exibicao filtrada no elenco, usar `team_squad_staff_assignments`.
+- `user_team_roles` e vinculado a `users`; portanto, nao cobre integrantes operacionais sem usuario.
+- `team_squad_staff_assignments` e vinculado a `team_members`; portanto, cobre pessoas com e sem usuario.
+- Diretoria e comissao so aparecem no filtro atual quando houver vinculo ativo no `team_squad` filtrado.
+- Presidencia e global; quando aprovada, deve existir em `user_team_roles` e ser sincronizada para todos os `team_squads` ativos em `team_squad_staff_assignments`.
+- A tela de elenco nao deve inferir exibicao de comissao ou diretoria apenas por `user_team_roles`.
+
 ## Regra de categorias operacionais
 
 - `team_squads` representa categorias internas do time.
-- Uma categoria combina:
-  - modalidade;
-  - categoria etária;
-  - gênero.
+- Uma categoria combina modalidade, categoria etaria e genero.
 - Exemplos:
   - Futsal Sub-15 Masculino;
   - Futsal Sub-17 Masculino;
   - Society Adulto Feminino.
-- `team_squads` não cria novo `team`.
+- `team_squads` nao cria novo `team`.
 - Um jogador que atua no Sub-15 e no Sub-17 continua sendo o mesmo `person` e o mesmo `player`.
-- A participação em múltiplas categorias pertence a `team_squad_players`.
-- Para atletas, `team_squad_players` só aceita categorias `MALE` ou `FEMALE`, e o gênero da pessoa precisa coincidir com o gênero da categoria.
-- Funções internas por categoria, como comissão, diretoria ou presidência, pertencem a `team_squad_staff_assignments` e não aplicam validação de gênero da pessoa.
+- A participacao em multiplas categorias pertence a `team_squad_players`.
+- Para atletas, `team_squad_players` so aceita categorias `MALE` ou `FEMALE`, e o genero da pessoa precisa coincidir com o genero da categoria.
+- Funcoes internas por categoria, como comissao, diretoria ou presidencia, pertencem a `team_squad_staff_assignments` e nao aplicam validacao de genero da pessoa.
+- Presidencia e uma funcao global do time: quando uma pessoa se torna presidente, ela deve aparecer como presidencia em todos os recortes de modalidade, categoria, genero e quadro.
+- Para a tela de elenco, essa presenca global da presidencia deve ser materializada em `team_squad_staff_assignments` para todos os `team_squads` ativos do time.
+- Diretoria e comissao nao devem ser assumidas como globais por padrao; elas devem ser configuradas caso a caso conforme a modalidade/categoria/genero em que atuam.
+- Funcoes da comissao por quadro, como tecnico do 1o ou 2o quadro, pertencem a `team_squad_staff_frame_assignments`.
+- `team_squad_staff_frame_assignments` nao substitui `team_squad_staff_assignments`; ele detalha quadro e funcao operacional dentro da categoria.
+- O tecnico exibido no elenco por quadro e uma funcao de comissao, atualmente `HEAD_COACH`, e deve ser tratado como staff operacional, nao como atleta.
+- A mesma pessoa pode ser atleta e tambem ter funcao operacional quando o fluxo permitir, mas cada camada deve persistir no seu proprio vinculo.
 - Times pequenos podem operar sem expor categorias na interface.
+- Em fluxos de reivindicacao/merge, funcoes internas do time devem ser consolidadas por `team_members` e `persons`.
+- O merge de `player` nao cobre diretoria, comissao, presidencia ou tecnico por quadro; essas responsabilidades dependem de `team_squad_staff_assignments` e `team_squad_staff_frame_assignments`.
+- Quando a pessoa operacional tambem for atleta, o merge esportivo deve consolidar separadamente `team_players`, `team_squad_players`, `team_squad_player_frame_assignments` e `team_squad_player_frame_positions`.
+
+## Regra de integrante operacional sem usuario
+
+- Integrantes operacionais sem `public.users` podem existir no elenco.
+- Esses integrantes continuam sendo `persons` vinculadas ao time por `team_members`.
+- Um integrante operacional sem usuario pode ser atleta, comissao ou diretoria conforme os vinculos criados.
+- Presidencia operacional sem usuario continua restrita conforme o fluxo de UI atual.
+- Como nao existe conta proprietaria, gestores autorizados podem editar nome, apelido e avatar dessa `person` no contexto do time.
+- Se a pessoa possuir `public.users` vinculado, nome, apelido e avatar pertencem ao usuario e nao devem ser alterados pelo gestor no modal de elenco.
+- O backend deve bloquear alteracao de identidade operacional quando houver usuario vinculado, mesmo que a UI envie payload indevido.
+
+## Regra de troca de genero de atleta
+
+- `persons.gender` e a fonte canonica para validacao de atleta em categorias masculinas ou femininas.
+- Se um atleta ja participa de categorias e o genero for alterado, os vinculos incompatíveis devem ser removidos do rascunho antes do salvamento.
+- A UI deve avisar o gestor antes de limpar esses vinculos no rascunho.
+- A remocao real so deve acontecer na persistencia final, quando o gestor confirmar o salvamento.
+- Depois da troca no rascunho, a UI deve mostrar apenas categorias compativeis com o novo genero.
 
 ## Regra de visibilidade: perfil do time
 
-- O perfil do time funciona como vitrine pública por padrão.
-- O público pode ver:
-  - nome;
-  - escudo;
-  - cores principais;
-  - modalidade principal, quando existir;
-  - localidade macro do time;
-  - descrição ou bio curta, quando existir;
-  - links públicos de redes sociais do time;
-  - feed público do time;
-  - composição pública do time, incluindo:
-    - jogadores;
-    - comissão;
-    - diretoria;
-    - presidência.
-  - posts públicos do time;
-  - eventos públicos do time;
-  - comentários e reações desses conteúdos públicos.
-- O público não deve ver neste nível:
-  - dados operacionais de gestão;
-  - status de conexão das redes sociais;
-  - preferência de publicação;
-  - controles internos de administração;
-  - status operacional de distribuição externa;
-  - erros por plataforma;
-  - ações internas de gestão sobre publicação.
+- O perfil do time funciona como vitrine publica por padrao.
+- O publico pode ver nome, escudo, cores principais, modalidade principal, localidade macro, bio curta, links publicos, feed publico e composicao publica do time.
+- Composicao publica pode incluir jogadores, comissao, diretoria e presidencia.
+- O publico nao deve ver dados operacionais de gestao, status de conexoes sociais, preferencias internas, erros de distribuicao ou controles administrativos.
 
-## Regra de visibilidade: solicitações e fluxos internos
+## Regra de solicitacoes e notificacoes internas
 
-- `team_join_requests` nunca são públicas.
-- Notificações operacionais do time nunca são públicas.
-- Histórico de aprovação ou rejeição de solicitação não é público.
-- Identidade de quem aprovou ou rejeitou pertence ao contexto interno de gestão.
-- A pessoa solicitante pode ver apenas o estado final da própria solicitação e o resultado correspondente.
-- Público geral e usuários sem contexto de gestão não devem ver decisões internas da diretoria sobre entrada no time.
+- `team_join_requests` nunca sao publicas.
+- Notificacoes operacionais do time nunca sao publicas.
+- Historico de aprovacao ou rejeicao de solicitacao nao e publico.
+- Identidade de quem aprovou ou rejeitou pertence ao contexto interno de gestao.
+- A pessoa solicitante pode ver apenas o estado final da propria solicitacao e o resultado correspondente.
+- Publico geral e usuarios sem contexto de gestao nao devem ver decisoes internas da diretoria sobre entrada no time.
 
-## Regra de aprovação de entrada no time
+## Regra de aprovacao de entrada no time
 
-Antes da aprovação existir, a entrada no time nasce como solicitação explícita iniciada pela própria pessoa.
+- Antes da aprovacao existir, a entrada no time nasce como solicitacao explicita iniciada pela propria pessoa.
+- A pessoa escolhe o time e confirma intencao de entrar.
+- O sistema cria uma `team_join_request`, nao o vinculo final.
+- O dominio deve bloquear solicitacao `PENDING` duplicada para a mesma pessoa no mesmo time.
+- O dominio deve bloquear solicitacao de quem ja faz parte do time.
+- Solicitacoes antigas rejeitadas ou canceladas nao bloqueiam nova tentativa por padrao.
+- Apos a criacao, o dominio pode disparar `TeamJoinRequestCreated` para notificar a gestao do time.
 
-## Regra de criação da solicitação
+## Regra de notificacao da gestao
 
-- A pessoa escolhe o time e confirma intenção de entrar.
-- O sistema cria uma `team_join_request`, não o vínculo final.
-- O domínio deve bloquear:
-  - solicitação `PENDING` duplicada para a mesma pessoa no mesmo time;
-  - solicitação de quem já faz parte do time.
-- Solicitações antigas rejeitadas ou canceladas não bloqueiam nova tentativa por padrão.
-- Após a criação, o domínio pode disparar `TeamJoinRequestCreated` para notificar a gestão do time.
-- Essa notificação é efeito derivado e não pode bloquear a conclusão da solicitação.
+- O time precisa ser avisado de que existe uma nova solicitacao pendente.
+- No estado atual do produto, o alvo minimo dessa notificacao sao pessoas com `DIRECTOR` ou `PRESIDENT`.
+- `COMMITTEE` nao entra como destinatario operacional por padrao.
+- Se uma pessoa da gestao resolver a solicitacao antes das demais, as outras passam a ver apenas o resultado final, sem poder agir novamente.
 
-## Regra de notificação da gestão
+## Regra de decisao unica da solicitacao
 
-- O time precisa ser avisado de que existe uma nova solicitação pendente.
-- No estado atual do produto, o alvo mínimo dessa notificação são pessoas com `DIRECTOR` ou `PRESIDENT`.
-- `COMMITTEE` não entra como destinatário operacional por padrão.
-- O objetivo da notificação é levar a pessoa gestora para a área onde poderá aprovar ou rejeitar a solicitação.
-- Se uma pessoa da gestão resolver a solicitação antes das demais, as outras passam a ver apenas o resultado final, sem poder agir novamente.
+- A `team_join_request` so pode ser resolvida uma unica vez.
+- O primeiro `DIRECTOR` ou `PRESIDENT` que concluir uma acao valida consome a pendencia.
+- Nao pode existir cenario em que uma pessoa aprove e outra rejeite a mesma solicitacao depois.
+- Depois da resolucao:
+  - a gestao restante ve somente o estado final;
+  - a UI entra em modo somente leitura para aquela solicitacao;
+  - o sistema pode informar quem respondeu e qual foi a decisao.
+- Cards de notificacao nao devem continuar com indicador de pendencia quando a solicitacao ja nao estiver `PENDING`.
 
-Quando `team_join_requests` for `APPROVED`, a aprovação não deve ser cega.
+## Regra de notificacao para a pessoa solicitante
 
-Quem aprova deve definir a função inicial da pessoa no time.
+- Quando a solicitacao sair de `PENDING`, a pessoa solicitante deve ser notificada.
+- Se `APPROVED`, a mensagem pode ser especifica conforme `approved_membership_mode`.
+- Se `REJECTED`, a mensagem deve ser neutra e nao deve expor quem rejeitou.
+- Em caso de aprovacao, a pessoa solicitante pode saber o resultado final de entrada no time, mas isso nao exige expor o aprovador.
 
-## Regra de decisão única da solicitação
+## Funcoes visiveis na aprovacao
 
-- A `team_join_request` só pode ser resolvida uma única vez.
-- O primeiro `DIRECTOR` ou `PRESIDENT` que concluir uma ação válida consome a pendência.
-- Não pode existir cenário em que uma pessoa aprove e outra rejeite a mesma solicitação depois.
-- Depois da resolução:
-  - a gestão restante vê somente o estado final;
-  - a UI entra em modo somente leitura para aquela solicitação;
-  - o sistema pode informar quem respondeu e qual foi a decisão.
+- `Atleta`
+- `Comissao`
+- `Diretoria`
+- `Presidencia`
 
-## Regra de notificação para a pessoa solicitante
+## Regras de persistencia por funcao
 
-- Quando a solicitação sair de `PENDING`, a pessoa solicitante deve ser notificada.
-- Se `APPROVED`:
-  - a mensagem pode ser celebratória e específica, conforme `approved_membership_mode`.
-- Se `REJECTED`:
-  - a mensagem deve ser neutra;
-  - a mensagem não deve expor quem rejeitou.
-- A pessoa solicitante não precisa saber qual membro da gestão rejeitou.
-- Em caso de aprovação, a pessoa solicitante pode saber o resultado final de entrada no time, mas isso não exige expor o aprovador.
+- `Atleta`
+  - nao cria `user_team_roles`;
+  - cria ou reaproveita `team_member`;
+  - cria ou reativa vinculo esportivo da pessoa no time;
+  - pode criar escopo por categoria em `team_squad_players`.
+- `Comissao`
+  - cria ou reaproveita `team_member`;
+  - cria papel operacional quando aplicavel;
+  - nao cria vinculo esportivo por si so;
+  - pode criar escopo operacional por categoria em `team_squad_staff_assignments`;
+  - pode criar funcao de tecnico por quadro em `team_squad_staff_frame_assignments`.
+- `Diretoria`
+  - cria ou reaproveita `team_member`;
+  - cria `user_team_roles.role = DIRECTOR` quando houver usuario;
+  - cria escopo operacional por categoria em `team_squad_staff_assignments` somente nos elencos em que a pessoa atua como diretoria.
+- `Presidencia`
+  - cria ou reaproveita `team_member`;
+  - cria `user_team_roles.role = PRESIDENT` quando houver usuario;
+  - representa autoridade global sobre todo o time;
+  - deve sincronizar `team_squad_staff_assignments.role = PRESIDENT` em todos os `team_squads` ativos para que a presidencia apareca em todos os filtros da tela de elenco.
 
-## Funções visíveis na aprovação
+## Regra de UX da aprovacao
 
-- `Jogador`
-- `Comissão`
-- `Director`
-- `President`
-
-## Regras de persistência por função
-
-- `Jogador`
-  - não cria `user_team_roles`
-  - cria ou reaproveita `team_member`
-  - cria ou reativa vínculo esportivo da pessoa no time
-- `Comissão`
-  - cria ou reaproveita `team_member`
-  - cria `user_team_roles.role = COMMITTEE`
-  - não cria vínculo esportivo por si só
-- `Director`
-  - cria ou reaproveita `team_member`
-  - cria `user_team_roles.role = DIRECTOR`
-- `President`
-  - cria ou reaproveita `team_member`
-  - cria `user_team_roles.role = PRESIDENT`
-
-## Regras de hierarquia
-
-- `President` exclui `Director`, `Comissão` e `Jogador` como persistência redundante de papel.
-- `Director` exclui `Comissão` como persistência redundante de papel.
-- `Comissão` só existe quando a pessoa não for nem `President`, nem `Director`, nem `Jogador`.
-- `Jogador` pode coexistir com `Director`.
-- `Jogador` pode coexistir com `President`.
-- `Jogador` não deve coexistir com `Comissão`.
-- `Comissão` não deve coexistir com `Director` ou `President`.
-
-## Regra de UX da aprovação
-
-- A UI pode explicar que a pessoa aprovadora está configurando a função inicial do novo integrante.
-- A UI deve deixar claro quando uma combinação é válida ou inválida.
-- A UI não deve dar a entender que qualquer combinação marcada será persistida literalmente no banco.
+- A UI pode explicar que a pessoa aprovadora esta configurando a funcao inicial do novo integrante.
+- A UI deve deixar claro quando uma combinacao e valida ou invalida.
+- A UI nao deve dar a entender que qualquer combinacao marcada sera persistida literalmente no banco.
+- Aprovar como comissao sem atleta nao deve exigir configuracao esportiva de jogador.

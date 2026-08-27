@@ -259,7 +259,7 @@ export function JoinTeamSearchScreen({
         <View className="flex-row items-center justify-between px-4 pb-4 pt-3" {...hookProps('join-team-container-header')}>
           <BackCircleButton onPress={onBack} theme={theme} {...hookProps('join-team-button-back')} />
           <Text
-            className="font-slab text-[1.5rem] leading-[1.8rem] uppercase"
+            className="font-slab text-4xl leading-[2rem] uppercase"
             style={{ color: theme.accentPrimary }}
             {...hookProps('join-team-text-header')}
           >
@@ -275,20 +275,20 @@ export function JoinTeamSearchScreen({
           {...hookProps('join-team-container-scroll')}
         >
           <View
-            className="gap-4 rounded-[26px] border p-4"
+            className="gap-4 rounded-xl border p-4"
             style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault }}
             {...hookProps('join-team-card-search')}
           >
             <View className="gap-2" {...hookProps('join-team-container-copy')}>
               <Text
-                className="font-slab text-[1.5rem] leading-[1.8rem] uppercase"
+                className="font-slab text-2xl leading-[1.8rem] uppercase"
                 style={{ color: theme.accentPrimary }}
                 {...hookProps('join-team-text-title')}
               >
                 {title}
               </Text>
               <Text
-                className="text-[1rem] leading-6"
+                className="text-base leading-6"
                 style={{ color: theme.textMuted }}
                 {...hookProps('join-team-text-subtitle')}
               >
@@ -297,7 +297,7 @@ export function JoinTeamSearchScreen({
             </View>
 
             <View
-              className="min-h-[54px] flex-row items-center gap-3 rounded-[18px] border px-4"
+              className="min-h-[54px] flex-row items-center gap-3 rounded-lg border px-4"
               style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault }}
               {...hookProps('join-team-container-search-field')}
             >
@@ -305,7 +305,7 @@ export function JoinTeamSearchScreen({
               <TextInput
                 autoCapitalize="words"
                 autoCorrect={false}
-                className="flex-1 py-3 text-[1rem] leading-6"
+                className="flex-1 py-3 text-lg leading-6"
                 onChangeText={setQuery}
                 placeholder="Digite o nome do time"
                 placeholderTextColor={theme.textMuted}
@@ -323,11 +323,11 @@ export function JoinTeamSearchScreen({
 
           {latestRequest ? (
             <View
-              className="rounded-[26px] border p-4"
+              className="rounded-xl border p-4"
               style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault }}
               {...hookProps('join-team-card-latest-request')}
             >
-              <Text className="text-[0.9rem] leading-5" style={{ color: theme.textMuted }} {...hookProps('join-team-text-latest-request-label')}>
+              <Text className="text-base leading-5" style={{ color: theme.textMuted }} {...hookProps('join-team-text-latest-request-label')}>
                 Solicitação mais recente
               </Text>
               <View className="mt-3 flex-row items-center gap-3" {...hookProps('join-team-container-latest-request')}>
@@ -343,10 +343,10 @@ export function JoinTeamSearchScreen({
                   )}
                 </View>
                 <View className="min-w-0 flex-1 gap-1">
-                  <Text className="text-[1rem] font-bold leading-6" style={{ color: theme.textPrimary }}>
+                  <Text className="text-lg font-bold leading-6" style={{ color: theme.textPrimary }}>
                     {latestRequest.name}
                   </Text>
-                  <Text className="text-[0.95rem] leading-5" style={{ color: theme.textMuted }}>
+                  <Text className="text-lg leading-5" style={{ color: theme.textMuted }}>
                     Solicitação enviada com sucesso.
                   </Text>
                 </View>
@@ -354,13 +354,14 @@ export function JoinTeamSearchScreen({
             </View>
           ) : null}
 
-          <View
-            className="rounded-[26px] border p-4"
-            style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault }}
-            {...hookProps('join-team-card-results')}
-          >
+          {hasTypedQuery ? (
+            <View
+              className="rounded-xl border p-4"
+              style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault }}
+              {...hookProps('join-team-card-results')}
+            >
             <Text
-              className="font-slab text-[1.3rem] leading-[1.6rem] uppercase"
+              className="font-slab text-2xl leading-[1.6rem] uppercase"
               style={{ color: theme.accentPrimary }}
               {...hookProps('join-team-text-results-title')}
             >
@@ -368,20 +369,14 @@ export function JoinTeamSearchScreen({
             </Text>
 
             {isSearching ? (
-              <Text className="mt-3 text-[1rem] leading-6" style={{ color: theme.textMuted }} {...hookProps('join-team-text-loading')}>
+              <Text className="mt-3 text-base leading-6" style={{ color: theme.textMuted }} {...hookProps('join-team-text-loading')}>
                 Buscando times...
               </Text>
             ) : null}
 
             {!isSearching && feedbackMessage ? (
-              <Text className="mt-3 text-[1rem] leading-6" style={{ color: theme.textMuted }} {...hookProps('join-team-text-feedback')}>
+              <Text className="mt-3 text-base leading-6" style={{ color: theme.textMuted }} {...hookProps('join-team-text-feedback')}>
                 {feedbackMessage}
-              </Text>
-            ) : null}
-
-            {!isSearching && !feedbackMessage && !results.length && !hasTypedQuery ? (
-              <Text className="mt-3 text-[1rem] leading-6" style={{ color: theme.textMuted }} {...hookProps('join-team-text-empty-initial')}>
-                Procure um time pelo nome para começar.
               </Text>
             ) : null}
 
@@ -397,7 +392,7 @@ export function JoinTeamSearchScreen({
                 return (
                   <Pressable
                     accessibilityRole="button"
-                    className="rounded-[22px] border p-4"
+                    className="rounded-lg border p-4"
                     disabled={disabled}
                     key={item.team_id}
                     onPress={() => handleSelectTeam(item)}
@@ -410,7 +405,7 @@ export function JoinTeamSearchScreen({
                   >
                     <View className="flex-row items-center gap-3">
                       <View
-                        className="h-[56px] w-[56px] items-center justify-center overflow-hidden rounded-full border"
+                        className="h-[70px] w-[70px] items-center justify-center overflow-hidden rounded-full border"
                         style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault }}
                         {...hookProps(`join-team-container-result-crest-${item.team_id}`)}
                       >
@@ -422,21 +417,21 @@ export function JoinTeamSearchScreen({
                       </View>
 
                       <View className="min-w-0 flex-1 gap-1" {...hookProps(`join-team-container-result-copy-${item.team_id}`)}>
-                        <Text className="text-[1rem] font-bold leading-6" style={{ color: theme.textPrimary }}>
+                        <Text className="text-xl font-bold leading-6" style={{ color: theme.textPrimary }}>
                           {item.name}
                         </Text>
-                        <Text className="text-[0.9rem] leading-5" style={{ color: theme.textMuted }}>
+                        <Text className="text-base leading-5" style={{ color: theme.textMuted }}>
                           {item.location_label ?? 'Localidade ainda não informada'}
                         </Text>
                       </View>
 
                       <View className="items-end gap-1 max-w-[85px]" {...hookProps(`join-team-container-result-status-${item.team_id}`)}>
-                        <Text
-                          className="text-right text-[0.9rem] font-bold leading-5"
+                        {/*<Text
+                          className="text-right text-lg font-bold leading-5"
                           style={{ color: disabled ? theme.textMuted : theme.accentPrimary }}
                         >
                           {statusLabel}
-                        </Text>
+                        </Text>*/}
                         {!disabled ? <Ionicons color={theme.accentPrimary} name="chevron-forward" size={18} /> : null}
                       </View>
                     </View>
@@ -445,24 +440,25 @@ export function JoinTeamSearchScreen({
               })}
             </View>
           </View>
+          ) : null}
 
           {latestRequest ? (
             <View
-              className="rounded-[26px] border p-4"
+              className="rounded-xl border p-4"
               style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault }}
               {...hookProps('join-team-card-next-step')}
             >
-              <Text className="text-[1rem] leading-6" style={{ color: theme.textMuted }} {...hookProps('join-team-text-next-step')}>
+              <Text className="text-base leading-6" style={{ color: theme.textMuted }} {...hookProps('join-team-text-next-step')}>
                 Enquanto aguarda a aprovação, veja o que está rolando por aí.
               </Text>
               <Pressable
                 accessibilityRole="button"
-                className="mt-4 min-h-[54px] items-center justify-center rounded-[18px] px-4"
+                className="mt-4 min-h-[54px] items-center justify-center rounded-lg px-4"
                 onPress={onReturnHome}
                 style={{ backgroundColor: theme.accentPrimary }}
                 {...hookProps('join-team-button-return-home')}
               >
-                <Text className="text-[1.2rem] font-bold leading-6" style={{ color: theme.accentOnPrimary }}>
+                <Text className="text-xl font-bold leading-6" style={{ color: theme.accentOnPrimary }}>
                   Ir para a Home
                 </Text>
               </Pressable>
@@ -474,13 +470,13 @@ export function JoinTeamSearchScreen({
           <View className="flex-1 items-center justify-center bg-black/75 px-4" {...hookProps('join-team-modal-overlay')}>
             {selectedTeam ? (
               <View
-                className="w-full max-w-[340px] gap-4 rounded-[28px] border p-4"
+                className="w-full max-w-[500px] gap-4 rounded-xl border p-4"
                 style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault }}
                 {...hookProps('join-team-modal-card')}
               >
                 <View className="flex-row items-center gap-3" {...hookProps('join-team-modal-team')}>
                   <View
-                    className="h-[58px] w-[58px] items-center justify-center overflow-hidden rounded-full border"
+                    className="h-[70px] w-[70px] items-center justify-center overflow-hidden rounded-full border"
                     style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault }}
                     {...hookProps('join-team-modal-team-crest')}
                   >
@@ -491,16 +487,16 @@ export function JoinTeamSearchScreen({
                     )}
                   </View>
                   <View className="min-w-0 flex-1 gap-1">
-                    <Text className="font-slab text-[1.3rem] leading-[1.6rem] uppercase" style={{ color: theme.accentPrimary }}>
+                    <Text className="font-slab text-3xl leading-[1.6rem] uppercase" style={{ color: theme.accentPrimary }}>
                       {selectedTeam.name}
                     </Text>
-                    <Text className="text-[0.95rem] leading-5" style={{ color: theme.textMuted }}>
+                    <Text className="text-base leading-5" style={{ color: theme.textMuted }}>
                       {selectedTeam.location_label ?? 'Localidade ainda não informada'}
                     </Text>
                   </View>
                 </View>
 
-                <Text className="text-[1rem] leading-6" style={{ color: theme.textPrimary }} {...hookProps('join-team-modal-text')}>
+                <Text className="text-base leading-6" style={{ color: theme.textPrimary }} {...hookProps('join-team-modal-text')}>
                   {joinModalStep === 'intent'
                     ? 'Essa solicitação é para participar como atleta ou para uma função administrativa?'
                     : joinModalStep === 'gender'
@@ -512,7 +508,7 @@ export function JoinTeamSearchScreen({
                   <View className="gap-3" {...hookProps('join-team-modal-container-request-intent')}>
                     <Pressable
                       accessibilityRole="button"
-                      className="min-h-[54px] flex-row items-center justify-between rounded-[18px] border px-4"
+                      className="min-h-[54px] flex-row items-center justify-between rounded-lg border px-4"
                       disabled={isSubmitting}
                       onPress={() => handleSelectJoinRequestIntent('athlete')}
                       style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault, opacity: isSubmitting ? 0.6 : 1 }}
@@ -526,13 +522,13 @@ export function JoinTeamSearchScreen({
 
                     <Pressable
                       accessibilityRole="button"
-                      className="min-h-[54px] flex-row items-center justify-between rounded-[18px] border px-4"
+                      className="min-h-[54px] flex-row items-center justify-between rounded-lg border px-4"
                       disabled={isSubmitting}
                       onPress={() => handleSelectJoinRequestIntent('administrative')}
                       style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault, opacity: isSubmitting ? 0.6 : 1 }}
                       {...hookProps('join-team-button-request-intent-administrative')}
                     >
-                      <Text className="text-[1rem] font-bold leading-6" style={{ color: theme.textPrimary }}>
+                      <Text className="text-base font-bold leading-6" style={{ color: theme.textPrimary }}>
                         Administrativo
                       </Text>
                       <Ionicons color={theme.accentPrimary} name="chevron-forward" size={18} />
@@ -540,13 +536,13 @@ export function JoinTeamSearchScreen({
 
                     <Pressable
                       accessibilityRole="button"
-                      className="min-h-[54px] items-center justify-center rounded-[18px] border px-4"
+                      className="min-h-[54px] items-center justify-center rounded-lg border px-4"
                       disabled={isSubmitting}
                       onPress={handleCloseJoinModal}
                       style={{ borderColor: theme.accentPrimary, opacity: isSubmitting ? 0.6 : 1 }}
                       {...hookProps('join-team-button-cancel-request-intent')}
                     >
-                      <Text className="text-[1rem] font-bold leading-6" style={{ color: theme.accentPrimary }}>
+                      <Text className="text-base font-bold leading-6" style={{ color: theme.accentPrimary }}>
                         Cancelar
                       </Text>
                     </Pressable>
@@ -555,12 +551,13 @@ export function JoinTeamSearchScreen({
 
                 {joinModalStep === 'gender' ? (
                   <View className="gap-3" {...hookProps('join-team-modal-container-person-gender')}>
-                    <Text className="text-[1rem] leading-6" style={{ color: theme.textPrimary }} {...hookProps('join-team-modal-text-gender')}>
+                    <Text className="text-base leading-6" style={{ color: theme.textPrimary }} {...hookProps('join-team-modal-text-gender')}>
                       Informe seu gênero para completar seu perfil.
                     </Text>
 
                     <OptionSelectField
                       label="Gênero da pessoa"
+                      mode="edit"
                       modalTitle="Gênero da pessoa"
                       onChange={(value) => setPendingPersonGender(value[0] ?? null)}
                       options={ATHLETE_PERSON_GENDER_OPTIONS}
@@ -575,16 +572,29 @@ export function JoinTeamSearchScreen({
                 ) : null}
 
                 {modalErrorMessage ? (
-                  <Text className="text-[0.9rem] leading-5" style={{ color: '#ef4444' }} {...hookProps('join-team-modal-text-error')}>
+                  <Text className="text-base leading-5" style={{ color: '#ef4444' }} {...hookProps('join-team-modal-text-error')}>
                     {modalErrorMessage}
                   </Text>
                 ) : null}
 
                 {joinModalStep !== 'intent' ? (
-                  <View className="gap-3" {...hookProps('join-team-modal-actions')}>
+                  <View className="gap-3 flex-row mt-5" {...hookProps('join-team-modal-actions')}>
                     <Pressable
                       accessibilityRole="button"
-                      className="min-h-[54px] items-center justify-center rounded-[18px] px-4"
+                      className="min-h-[54px] flex-1 items-center justify-center rounded-lg border px-4"
+                      disabled={isSubmitting}
+                      onPress={handleCloseJoinModal}
+                      style={{ borderColor: theme.accentPrimary, opacity: isSubmitting ? 0.6 : 1 }}
+                      {...hookProps('join-team-button-cancel-request')}
+                    >
+                      <Text className="text-xl font-bold leading-6" style={{ color: theme.accentPrimary }}>
+                        Cancelar
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      className="min-h-[54px] flex-1 items-center justify-center rounded-lg px-4"
                       disabled={isSubmitting || (joinModalStep === 'gender' && !pendingPersonGender)}
                       onPress={() => {
                         if (joinModalStep === 'gender') {
@@ -600,22 +610,11 @@ export function JoinTeamSearchScreen({
                       }}
                       {...hookProps('join-team-button-confirm-request')}
                     >
-                      <Text className="text-[1.2rem] font-bold leading-6" style={{ color: theme.accentOnPrimary }}>
-                        {isSubmitting ? (joinModalStep === 'gender' ? 'Salvando...' : 'Enviando...') : joinModalStep === 'gender' ? 'Continuar' : 'Enviar solicitação'}
+                      <Text className="text-xl font-bold leading-6" style={{ color: theme.accentOnPrimary }}>
+                        {isSubmitting ? (joinModalStep === 'gender' ? 'Salvando...' : 'Enviando...') : joinModalStep === 'gender' ? 'Continuar' : 'Enviar'}
                       </Text>
                     </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
-                      className="min-h-[54px] items-center justify-center rounded-[18px] border px-4"
-                      disabled={isSubmitting}
-                      onPress={handleCloseJoinModal}
-                      style={{ borderColor: theme.accentPrimary, opacity: isSubmitting ? 0.6 : 1 }}
-                      {...hookProps('join-team-button-cancel-request')}
-                    >
-                      <Text className="text-[1rem] font-bold leading-6" style={{ color: theme.accentPrimary }}>
-                        Cancelar
-                      </Text>
-                    </Pressable>
+                    
                   </View>
                 ) : null}
               </View>

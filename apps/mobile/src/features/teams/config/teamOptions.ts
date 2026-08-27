@@ -25,7 +25,7 @@ export const SPORT_MODALITIES = SPORT_MODALITY_OPTIONS.map((option) => option.va
 
 export const TEAM_SQUAD_AGE_CATEGORY_OPTIONS: Array<TeamOption<TeamSquadAgeCategory>> = [
   { label: 'Geral', shortLabel: 'Geral', value: 'OPEN' },
-  { label: 'Adulto', shortLabel: 'Adulto', value: 'ADULT' },
+  { label: 'Geral', shortLabel: 'Geral', value: 'ADULT' },
   { label: 'Sub-20', shortLabel: 'S20', value: 'SUB_20' },
   { label: 'Sub-17', shortLabel: 'S17', value: 'SUB_17' },
   { label: 'Sub-15', shortLabel: 'S15', value: 'SUB_15' },

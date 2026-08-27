@@ -7,12 +7,14 @@ import { hookProps, QUICK_ACTIONS, slugify } from './teamProfileUtils';
 type TeamProfileQuickActionsProps = {
   experienceTheme: TeamExperienceTheme;
   isCompact: boolean;
+  onOpenSchedule?: () => void;
   onOpenRoster?: () => void;
 };
 
 export function TeamProfileQuickActions({
   experienceTheme,
   isCompact,
+  onOpenSchedule,
   onOpenRoster,
 }: TeamProfileQuickActionsProps) {
   return (
@@ -22,7 +24,7 @@ export function TeamProfileQuickActions({
           accessibilityRole="button"
           className="min-h-[50px] flex-1 items-center justify-center gap-[5px]"
           key={action.label}
-          onPress={action.label === 'Elenco' ? onOpenRoster : undefined}
+          onPress={action.label === 'Elenco' ? onOpenRoster : action.label === 'Agenda' ? onOpenSchedule : undefined}
           {...hookProps(`team-profile-button-quick-action-${slugify(action.label)}`)}
         >
           <Ionicons color={experienceTheme.accentPrimary} name={action.icon} size={isCompact ? 18 : 20} />

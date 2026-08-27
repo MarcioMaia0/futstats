@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps } from 'react';
-import { Image, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
+import { PersonAvatarSummary } from '../../../components/person/PersonAvatarSummary';
 import type { ApprovedMembershipMode } from '../../teams/services/teamService';
 import type { PersonGender } from '../../../config/personGender';
 import type { TeamExperienceTheme } from '../../../theme/teamExperienceTheme';
@@ -30,6 +31,9 @@ export type TeamJoinRequestCreatedNotification = BaseNotificationItem & {
     value: ApprovedMembershipMode;
   }>;
   joinRequestId: string | null;
+  requestStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | null;
+  respondedAt?: string | null;
+  responderName?: string | null;
   type: 'TEAM_JOIN_REQUEST_CREATED';
 };
 
@@ -43,15 +47,68 @@ export type TeamJoinRequestResolvedNotification = BaseNotificationItem & {
 
 export type GenericNotificationItem = BaseNotificationItem & {
   actionUrl?: string | null;
+  canVote?: boolean;
   description: string;
   icon: ComponentProps<typeof Ionicons>['name'];
+  presidencyElectionId?: string | null;
   title: string;
-  type: 'MATCH_REMINDER' | 'SOCIAL_CONNECTION_ATTENTION' | 'PLAYER_WELCOME_PUBLISHED';
+  type:
+    | 'SOCIAL_CONNECTION_ATTENTION'
+    | 'PLAYER_WELCOME_PUBLISHED'
+    | 'TEAM_PRESIDENCY_ELECTION_OPENED'
+    | 'TEAM_PRESIDENCY_ELECTION_APPROVED';
+};
+
+export type MatchReminderNotificationItem = BaseNotificationItem & {
+  actionUrl?: string | null;
+  description: string;
+  frameCount?: number | null;
+  icon: ComponentProps<typeof Ionicons>['name'];
+  matchDate?: string | null;
+  matchTime?: string | null;
+  modality?: string | null;
+  opponentCrestUrl?: string | null;
+  opponentName?: string | null;
+  scheduledMatchId?: string | null;
+  title: string;
+  type: 'MATCH_REMINDER';
+  venueAddress?: string | null;
+  venueName?: string | null;
+};
+
+export type TeamPersonClaimRequestNotification = BaseNotificationItem & {
+  claimMode?: 'CLAIM_PERSON_ONLY' | 'MERGE_OPERATIONAL_PLAYER' | string | null;
+  description: string;
+  personClaimRequestId: string;
+  requestStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | null;
+  requesterAvatarUrl?: string | null;
+  requesterBirthDate?: string | null;
+  requesterEmail?: string | null;
+  requesterFullName?: string | null;
+  requesterName: string;
+  requesterNickname?: string | null;
+  requesterPhone?: string | null;
+  sourceAvatarUrl?: string | null;
+  sourceFullName?: string | null;
+  sourceName: string;
+  sourceNickname?: string | null;
+  type: 'TEAM_PERSON_CLAIM_REQUEST_CREATED';
+};
+
+export type TeamPersonClaimResolvedNotification = BaseNotificationItem & {
+  actionUrl?: string | null;
+  decisionLabel: string;
+  description: string;
+  personClaimRequestId?: string | null;
+  type: 'TEAM_PERSON_CLAIM_REQUEST_APPROVED' | 'TEAM_PERSON_CLAIM_REQUEST_REJECTED' | 'TEAM_PERSON_CLAIM_MERGE_REVERTED';
 };
 
 export type NotificationCardItem =
   | TeamJoinRequestCreatedNotification
   | TeamJoinRequestResolvedNotification
+  | TeamPersonClaimRequestNotification
+  | TeamPersonClaimResolvedNotification
+  | MatchReminderNotificationItem
   | GenericNotificationItem;
 
 type NotificationCardProps = {
@@ -72,35 +129,42 @@ export function NotificationCard({ item, onPress, theme }: NotificationCardProps
   const leadVisual = getLeadVisual(item);
   const createdAtLabel = formatNotificationCardTimestamp(item.createdAt);
   const showAttentionDot = !item.read || item.pendingAction;
+  const isPendingAction = Boolean(item.pendingAction);
 
   return (
     <Pressable
       accessibilityRole="button"
       className="gap-4 rounded-lg border p-4"
       onPress={() => onPress?.(item)}
-      style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault }}
+      style={{
+        backgroundColor: isPendingAction ? theme.surfaceCard : 'transparent',
+        borderColor: isPendingAction ? theme.accentPrimary : theme.borderDefault,
+      }}
       {...hookProps(hookBase)}
     >
       <View className="flex-row items-start gap-3" {...hookProps(`${hookBase}-header`)}>
-        <AvatarVisual hookBase={`${hookBase}-avatar`} theme={theme} visual={leadVisual} />
+        <View className="min-w-0 flex-1" {...hookProps(`${hookBase}-header-content`)}>
+          <PersonAvatarSummary
+            avatarBorderColor={theme.surfaceBase}
+            avatarUrl={leadVisual.kind === 'team' ? leadVisual.crestUrl ?? null : leadVisual.kind === 'person' ? leadVisual.avatarUrl ?? null : null}
+            fallbackIconName={leadVisual.kind === 'team' ? 'shield-outline' : leadVisual.kind === 'person' ? 'person-outline' : leadVisual.icon}
+            hookId={`${hookBase}-person-summary`}
+            name={getCardTitle(item)}
+            nameColor={theme.accentPrimary}
+            showName
+            showNumber={false}
+            showPositions={false}
+            supportingText={getCardSubtitle(item, theme)}
+            supportingTextColor={theme.textPrimary}
+            theme={theme}
+          />
+        </View>
 
-        <View className="min-w-0 flex-1 gap-[6px]" {...hookProps(`${hookBase}-header-content`)}>
-          <View className="flex-row items-start justify-between gap-3" {...hookProps(`${hookBase}-headline-row`)}>
-            <View className="min-w-0 flex-1 gap-1" {...hookProps(`${hookBase}-headline-copy`)}>
-              <Text className="text-2xl leading-4 font-slab uppercase" style={{ color: theme.accentPrimary }} {...hookProps(`${hookBase}-title`)}>
-                {getCardTitle(item)}
-              </Text>
-              <Text className="text-lg leading-5" style={{ color: theme.textPrimary }} {...hookProps(`${hookBase}-subtitle`)}>
-                {getCardSubtitle(item, theme)}
-              </Text>
-            </View>
-            <View className="max-w-[72px] flex flex-col items-end">
-              {showAttentionDot ? <View className="mt-[6px] h-[10px] w-[10px] rounded-full" style={{ backgroundColor: theme.accentPrimary }} {...hookProps(`${hookBase}-unread-dot`)} /> : null}
-              <Text className="text-[0.9rem] leading-[1.35rem] text-right max-w-[55px]" style={{ color: theme.textMuted }} {...hookProps(`${hookBase}-timestamp`)}>
-                {createdAtLabel}
-              </Text>
-            </View>
-          </View>
+        <View className="max-w-[72px] flex flex-col items-end" {...hookProps(`${hookBase}-meta`)}>
+          {showAttentionDot ? <View className="mt-[6px] h-[10px] w-[10px] rounded-full" style={{ backgroundColor: theme.accentPrimary }} {...hookProps(`${hookBase}-unread-dot`)} /> : null}
+          <Text className="text-[0.9rem] leading-[1.35rem] text-right max-w-[55px]" style={{ color: theme.textMuted }} {...hookProps(`${hookBase}-timestamp`)}>
+            {createdAtLabel}
+          </Text>
         </View>
       </View>
 
@@ -109,6 +173,22 @@ export function NotificationCard({ item, onPress, theme }: NotificationCardProps
 }
 
 function getCardTitle(item: NotificationCardItem) {
+  if (item.type === 'TEAM_PERSON_CLAIM_REQUEST_CREATED') {
+    return 'Solicitação de histórico';
+  }
+
+  if (item.type === 'TEAM_PERSON_CLAIM_REQUEST_APPROVED') {
+    return 'Histórico vinculado';
+  }
+
+  if (item.type === 'TEAM_PERSON_CLAIM_REQUEST_REJECTED') {
+    return 'Histórico recusado';
+  }
+
+  if (item.type === 'TEAM_PERSON_CLAIM_MERGE_REVERTED') {
+    return 'Histórico desvinculado';
+  }
+
   if (item.type === 'TEAM_JOIN_REQUEST_CREATED') {
     return `${item.applicantName}`;
   }
@@ -124,7 +204,9 @@ function getCardTitle(item: NotificationCardItem) {
   if (
     item.type === 'MATCH_REMINDER' ||
     item.type === 'SOCIAL_CONNECTION_ATTENTION' ||
-    item.type === 'PLAYER_WELCOME_PUBLISHED'
+    item.type === 'PLAYER_WELCOME_PUBLISHED' ||
+    item.type === 'TEAM_PRESIDENCY_ELECTION_OPENED' ||
+    item.type === 'TEAM_PRESIDENCY_ELECTION_APPROVED'
   ) {
     return item.title;
   }
@@ -133,6 +215,25 @@ function getCardTitle(item: NotificationCardItem) {
 }
 
 function getCardSubtitle(item: NotificationCardItem, theme: TeamExperienceTheme) {
+  if (item.type === 'TEAM_PERSON_CLAIM_REQUEST_CREATED') {
+    return (
+      <>
+        <Text style={{ color: theme.accentPrimary, fontWeight: '700' }}>{item.requesterName}</Text>
+        {' '}solicitou o histórico de{' '}
+        <Text style={{ color: theme.accentPrimary, fontWeight: '700' }}>{item.sourceName}</Text>
+        .
+      </>
+    );
+  }
+
+  if (
+    item.type === 'TEAM_PERSON_CLAIM_REQUEST_APPROVED' ||
+    item.type === 'TEAM_PERSON_CLAIM_REQUEST_REJECTED' ||
+    item.type === 'TEAM_PERSON_CLAIM_MERGE_REVERTED'
+  ) {
+    return item.description;
+  }
+
   if (item.type === 'TEAM_JOIN_REQUEST_CREATED') {
     return (
       <>
@@ -159,7 +260,81 @@ function getCardSubtitle(item: NotificationCardItem, theme: TeamExperienceTheme)
     return item.teamName;
   }
 
+  if (
+    item.type === 'TEAM_PRESIDENCY_ELECTION_OPENED' ||
+    item.type === 'TEAM_PRESIDENCY_ELECTION_APPROVED'
+  ) {
+    return item.description;
+  }
+
+  if (item.type === 'MATCH_REMINDER') {
+    return (
+      <>
+        <Text style={{ color: theme.textPrimary, fontWeight: '700' }}>{buildMatchupLabel(item)}</Text>
+        {formatMatchDateTimeLabel(item.matchDate, item.matchTime) ? (
+          <>
+            {'\n'}
+            {formatMatchDateTimeLabel(item.matchDate, item.matchTime)}
+          </>
+        ) : null}
+      </>
+    );
+  }
+
   return item.teamName;
+}
+
+function buildMatchupLabel(item: NotificationCardItem) {
+  if (item.type !== 'MATCH_REMINDER') {
+    return item.teamName;
+  }
+
+  const opponentName = item.opponentName?.trim();
+
+  if (!opponentName) {
+    return item.teamName;
+  }
+
+  return `${item.teamName} x ${opponentName}`;
+}
+
+function formatMatchDateTimeLabel(matchDate?: string | null, matchTime?: string | null) {
+  const dateLabel = formatMatchDateLabel(matchDate);
+  const timeLabel = formatMatchTimeLabel(matchTime);
+
+  if (dateLabel && timeLabel) {
+    return `${dateLabel} as ${timeLabel}`;
+  }
+
+  return dateLabel ?? timeLabel ?? null;
+}
+
+function formatMatchDateLabel(matchDate?: string | null) {
+  if (!matchDate) {
+    return null;
+  }
+
+  const [year, month, day] = matchDate.split('-');
+
+  if (!year || !month || !day) {
+    return matchDate;
+  }
+
+  return `${day}/${month}/${year}`;
+}
+
+function formatMatchTimeLabel(matchTime?: string | null) {
+  if (!matchTime) {
+    return null;
+  }
+
+  const [hours, minutes] = matchTime.split(':');
+
+  if (!hours || !minutes) {
+    return matchTime;
+  }
+
+  return `${hours.padStart(2, '0')}:${minutes.padStart(2, '0')}`;
 }
 
 type NotificationLeadVisual =
@@ -167,48 +342,25 @@ type NotificationLeadVisual =
   | { kind: 'person'; avatarUrl?: string | null }
   | { kind: 'icon'; icon: ComponentProps<typeof Ionicons>['name'] };
 
-function AvatarVisual({
-  hookBase,
-  theme,
-  visual,
-}: {
-  hookBase: string;
-  theme: TeamExperienceTheme;
-  visual: NotificationLeadVisual;
-}) {
-  const iconName =
-    visual.kind === 'team'
-      ? 'shield-outline'
-      : visual.kind === 'person'
-        ? 'person-outline'
-        : visual.icon;
-  const imageUri = visual.kind === 'team' ? visual.crestUrl : visual.kind === 'person' ? visual.avatarUrl : null;
-  const hasImage = Boolean(imageUri);
-
-  if (hasImage && imageUri) {
-    return (
-      <View
-        className="h-[58px] w-[58px] items-center justify-center overflow-hidden rounded-full"
-        style={{
-          backgroundColor: theme.surfaceBase,
-          borderColor: theme.borderDefault,
-          borderWidth: 1,
-        }}
-        {...hookProps(hookBase)}
-      >
-        <Image resizeMode="cover" source={{ uri: imageUri }} style={{ height: '100%', width: '100%' }} {...hookProps(`${hookBase}-image`)} />
-      </View>
-    );
+function getLeadVisual(item: NotificationCardItem): NotificationLeadVisual {
+  if (item.type === 'TEAM_PERSON_CLAIM_REQUEST_CREATED') {
+    return {
+      kind: 'person',
+      avatarUrl: item.requesterAvatarUrl ?? null,
+    };
   }
 
-  return (
-    <View className="h-[58px] w-[58px] items-center justify-center" {...hookProps(hookBase)}>
-      <Ionicons color={theme.accentPrimary} name={iconName} size={40} {...hookProps(`${hookBase}-fallback-icon`)} />
-    </View>
-  );
-}
+  if (
+    item.type === 'TEAM_PERSON_CLAIM_REQUEST_APPROVED' ||
+    item.type === 'TEAM_PERSON_CLAIM_REQUEST_REJECTED' ||
+    item.type === 'TEAM_PERSON_CLAIM_MERGE_REVERTED'
+  ) {
+    return {
+      kind: 'team',
+      crestUrl: item.teamCrestUrl ?? null,
+    };
+  }
 
-function getLeadVisual(item: NotificationCardItem): NotificationLeadVisual {
   if (item.type === 'TEAM_JOIN_REQUEST_CREATED') {
     return {
       kind: 'person',
@@ -226,7 +378,9 @@ function getLeadVisual(item: NotificationCardItem): NotificationLeadVisual {
   if (
     item.type === 'MATCH_REMINDER' ||
     item.type === 'SOCIAL_CONNECTION_ATTENTION' ||
-    item.type === 'PLAYER_WELCOME_PUBLISHED'
+    item.type === 'PLAYER_WELCOME_PUBLISHED' ||
+    item.type === 'TEAM_PRESIDENCY_ELECTION_OPENED' ||
+    item.type === 'TEAM_PRESIDENCY_ELECTION_APPROVED'
   ) {
     return {
       kind: 'icon',

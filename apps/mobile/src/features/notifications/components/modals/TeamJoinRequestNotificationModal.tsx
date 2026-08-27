@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
+import { PersonAvatarSummary } from '../../../../components/person/PersonAvatarSummary';
 import { getPersonGenderLabel, isBinaryPersonGender, type PersonGender } from '../../../../config/personGender';
 import type { TeamExperienceTheme } from '../../../../theme/teamExperienceTheme';
 import type {
@@ -14,6 +15,7 @@ import { JoinRequestStaffContextSelector } from './JoinRequestStaffContextSelect
 import type {
   ApprovalPlayerFrameChoice,
   ApprovalPlayerSportContext,
+  ApprovalStaffFrameType,
   ApprovalStaffSportContext,
   ApprovalToggles,
 } from './teamJoinRequestApproval';
@@ -33,13 +35,14 @@ type TeamJoinRequestNotificationModalProps = {
   maxHeight: number;
   onApprove: () => void;
   onClose: () => void;
+  onChangePlayerJerseyNumber: (squad: TeamSquad, value: string) => void;
   onReject: () => void;
   onSelectCommitteeModality: (modality: SportModality) => void;
   onSelectFrameType: (squad: TeamSquad, frameType: ApprovalPlayerFrameChoice) => void;
   onSelectModality: (modality: SportModality) => void;
+  onToggleCommitteeHeadCoachFrame: (squad: TeamSquad, frameType: ApprovalStaffFrameType) => void;
   onToggleCommitteeSquad: (squad: TeamSquad) => void;
   onToggleRole: (role: keyof ApprovalToggles, value: boolean) => void;
-  renderLeadVisual: () => React.ReactNode;
   sportContexts: Partial<Record<string, ApprovalPlayerSportContext>>;
   theme: TeamExperienceTheme;
   timestampLabel: string;
@@ -67,17 +70,20 @@ export function TeamJoinRequestNotificationModal({
   maxHeight,
   onApprove,
   onClose,
+  onChangePlayerJerseyNumber,
   onReject,
   onSelectCommitteeModality,
   onSelectFrameType,
   onSelectModality,
+  onToggleCommitteeHeadCoachFrame,
   onToggleCommitteeSquad,
   onToggleRole,
-  renderLeadVisual,
   sportContexts,
   theme,
   timestampLabel,
 }: TeamJoinRequestNotificationModalProps) {
+  const isResolved = item.requestStatus === 'APPROVED' || item.requestStatus === 'REJECTED';
+
   return (
     <View
       className="w-full max-w-[360px] md:max-w-[500px] overflow-hidden rounded-[10px] border"
@@ -93,39 +99,31 @@ export function TeamJoinRequestNotificationModal({
         {...hookProps('notifications-modal-scroll')}
       >
         <View className="gap-3" {...hookProps('notifications-modal-body')}>
-          <View className="flex-row items-start gap-3 p-4 bg-black/30" {...hookProps('notifications-modal-origin')}>
-            <View className="h-[58px] w-[58px] items-center justify-center" {...hookProps('notifications-modal-origin-avatar')}>
-              {renderLeadVisual()}
+          <View className="flex-row items-start gap-3 bg-black/30 p-4" {...hookProps('notifications-modal-origin')}>
+            <View className="min-w-0 flex-1" {...hookProps('notifications-modal-origin-copy')}>
+              <PersonAvatarSummary
+                avatarUrl={item.applicantAvatarUrl ?? null}
+                hookId="notifications-modal-origin-person-summary"
+                name={item.applicantName}
+                nameColor={theme.accentPrimary}
+                avatarSize={75}
+                showName
+                showNumber={false}
+                showPositions={false}
+                supportingText={timestampLabel}
+                supportingTextClassName="text-base leading-5"
+                theme={theme}
+              />
             </View>
-            <View className="min-w-0 flex-1 gap-1" {...hookProps('notifications-modal-origin-copy')}>
-              <View className="flex-row justify-between">
-                <View className="flex-1 pr-3">
-                  <Text
-                    className="font-slab text-3xl uppercase"
-                    style={{ color: theme.accentPrimary }}
-                    {...hookProps('notifications-modal-origin-title')}
-                  >
-                    {item.applicantName}
-                  </Text>
-                  <Text
-                    className="text-base leading-5"
-                    style={{ color: theme.textMuted }}
-                    {...hookProps('notifications-modal-timestamp')}
-                  >
-                    {timestampLabel}
-                  </Text>
-                </View>
 
-                <Pressable
-                  accessibilityRole="button"
-                  className="h-[42px] w-[42px] items-center justify-center rounded-full"
-                  onPress={onClose}
-                  {...hookProps('notifications-modal-button-close')}
-                >
-                  <Ionicons color={theme.textMuted} name="close" size={18} />
-                </Pressable>
-              </View>
-            </View>
+            <Pressable
+              accessibilityRole="button"
+              className="h-[42px] w-[42px] items-center justify-center rounded-full"
+              onPress={onClose}
+              {...hookProps('notifications-modal-button-close')}
+            >
+              <Ionicons color={theme.textMuted} name="close" size={18} />
+            </Pressable>
           </View>
 
           <View className="gap-3 px-4">
@@ -145,6 +143,17 @@ export function TeamJoinRequestNotificationModal({
               </View>
             ) : null}
 
+            {isResolved ? (
+              <View
+                className="rounded-lg border px-4 py-3"
+                style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault }}
+                {...hookProps('notifications-modal-join-request-resolved')}
+              >
+                <Text className="text-lg leading-5" style={{ color: theme.textPrimary }}>
+                  {buildJoinRequestResolutionText(item)}
+                </Text>
+              </View>
+            ) : (
             <View className="gap-3" {...hookProps('notifications-modal-approval-mode-list')}>
               <Text className="text-lg leading-5" style={{ color: theme.textMuted }}>
                 Defina como essa pessoa vai entrar no time.
@@ -166,6 +175,7 @@ export function TeamJoinRequestNotificationModal({
                           availableSquads={availableSquads}
                           frameCounts={frameCounts}
                           hookId="notifications-modal-toggle-player-context-selector"
+                          onChangeJerseyNumber={onChangePlayerJerseyNumber}
                           onSelectFrameType={onSelectFrameType}
                           onSelectModality={onSelectModality}
                           sportContexts={sportContexts}
@@ -206,8 +216,10 @@ export function TeamJoinRequestNotificationModal({
                         <JoinRequestStaffContextSelector
                           activeModality={committeeActiveModality}
                           availableSquads={committeeAvailableSquads}
+                          frameCounts={frameCounts}
                           hookId="notifications-modal-toggle-committee-context-selector"
                           onSelectModality={onSelectCommitteeModality}
+                          onToggleHeadCoachFrame={onToggleCommitteeHeadCoachFrame}
                           onToggleSquad={onToggleCommitteeSquad}
                           sportContexts={committeeSportContexts}
                           theme={theme}
@@ -240,11 +252,40 @@ export function TeamJoinRequestNotificationModal({
                 />
               </View>
             </View>
+            )}
           </View>
         </View>
 
         <View className="gap-3 px-4 pb-4" {...hookProps('notifications-modal-actions')}>
+          {isResolved ? (
+            <Pressable
+              accessibilityRole="button"
+              className="min-h-[52px] items-center justify-center rounded-lg px-4"
+              onPress={onClose}
+              style={{ backgroundColor: theme.accentPrimary }}
+              {...hookProps('notifications-modal-button-close-primary')}
+            >
+              <Text className="text-xl font-bold leading-6" style={{ color: theme.accentOnPrimary }}>
+                Fechar
+              </Text>
+            </Pressable>
+          ) : (
           <View className="flex-row gap-3">
+            
+            <Pressable
+              accessibilityRole="button"
+              className="min-h-[52px] flex-1 flex-row items-center justify-center gap-2 rounded-lg border px-4"
+              disabled={isSubmitting}
+              onPress={onReject}
+              style={{ borderColor: theme.borderDefault, opacity: isSubmitting ? 0.4 : 1 }}
+              {...hookProps('notifications-modal-button-dismiss')}
+            >
+              <Ionicons name="close" size={20} color={theme.textMuted} />
+              <Text className="text-xl font-bold leading-6" style={{ color: theme.textMuted }}>
+                Dispensar
+              </Text>
+            </Pressable>
+
             <Pressable
               accessibilityRole="button"
               className="min-h-[52px] flex-1 flex-row items-center justify-center gap-2 rounded-lg px-4"
@@ -261,24 +302,30 @@ export function TeamJoinRequestNotificationModal({
                 Aprovar
               </Text>
             </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              className="min-h-[52px] flex-1 flex-row items-center justify-center gap-2 rounded-lg border px-4"
-              disabled={isSubmitting}
-              onPress={onReject}
-              style={{ borderColor: theme.borderDefault, opacity: isSubmitting ? 0.4 : 1 }}
-              {...hookProps('notifications-modal-button-dismiss')}
-            >
-              <Ionicons name="close" size={20} color={theme.textMuted} />
-              <Text className="text-xl font-bold leading-6" style={{ color: theme.textMuted }}>
-                Dispensar
-              </Text>
-            </Pressable>
           </View>
+          )}
         </View>
       </ScrollView>
     </View>
   );
+}
+
+function buildJoinRequestResolutionText(item: TeamJoinRequestCreatedNotification) {
+  const decision = item.requestStatus === 'APPROVED' ? 'aprovada' : 'rejeitada';
+  const responderName = item.responderName ?? 'um gestor';
+  const respondedAt = item.respondedAt ? ` em ${formatJoinRequestResolutionTimestamp(item.respondedAt)}` : '';
+
+  return `A solicitação de ${item.applicantName} foi ${decision} por ${responderName}${respondedAt}.`;
+}
+
+function formatJoinRequestResolutionTimestamp(value: string) {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()} às ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
 function ApprovalToggleRow({

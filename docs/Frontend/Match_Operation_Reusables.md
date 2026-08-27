@@ -1,9 +1,9 @@
 ---
 title: Match Operation Reusables
 status: Draft
-version: 1.1.0
+version: 1.2.0
 owner: Product Architecture
-last_update: 2026-07-13
+last_update: 2026-08-25
 related_documents:
   - ./Screens/Lineup_And_Live_Operation.md
   - ../Implementation/Match_Operation_Technical_Contract.md
@@ -14,6 +14,50 @@ related_documents:
 ## Objetivo
 
 Centralizar componentes, hooks e metodos reutilizaveis da superficie operacional de partida sem depender do catalogo legado enquanto ele nao for normalizado.
+
+## Estado implementado em 2026-08-25
+
+### Componentes ja criados
+
+- `PerspectiveCourt`
+  - caminho: `apps/mobile/src/components/court/PerspectiveCourt.tsx`;
+  - renderiza quadra reutilizavel para pre-jogo, escalacao, jogo ao vivo e futuras telas de eventos;
+  - suporta orientacao visual horizontal/vertical;
+  - aceita atletas/tokens posicionados por coordenadas normalizadas.
+- `CourtPlayerToken`
+  - caminho: `apps/mobile/src/components/court/CourtPlayerToken.tsx`;
+  - representa atleta dentro da quadra em formato circular, com avatar e numero da camisa;
+  - nao deve carregar nome de tela no hook/id; o nome representa o conceito reutilizavel de token de atleta em quadra.
+- `useResponsiveCourtLayout`
+  - caminho: `apps/mobile/src/components/court/useResponsiveCourtLayout.ts`;
+  - centraliza tamanho de tela, orientacao do aparelho, perfil tablet/celular, orientacao da quadra e tamanhos derivados de token;
+  - substitui a ideia anterior de hook preso ao pre-jogo.
+- `DiagonalSectionTitleBar`
+  - caminho: `apps/mobile/src/components/layout/DiagonalSectionTitleBar.tsx`;
+  - titulo de secao com barras diagonais laterais, usado em pre-selecao e escalacao.
+- `DiagonalBand`
+  - caminho: `apps/mobile/src/components/layout/DiagonalBand.tsx`;
+  - bloco visual reutilizavel para barras inclinadas;
+  - deve continuar parametrizavel por lado, largura, altura, angulo e cores;
+  - quando o ajuste for extremamente fino, como faixa de placar ao vivo, e aceitavel usar `View + skewX` local documentado.
+- `MatchupRibbon`
+  - caminho: `apps/mobile/src/features/teams/components/matchup/MatchupRibbon.tsx`;
+  - faixa reutilizavel de confronto com nomes e escudos;
+  - aceita classes para nomes dos times para ajustar fonte em variantes responsivas.
+- `AngledPersonBanner`
+  - caminho: `apps/mobile/src/features/teams/components/prematch/AngledPersonBanner.tsx`;
+  - banner reutilizavel de pessoa contextual, como tecnico;
+  - suporta direcao de inclinacao no `AngledImage`, controle de exibicao do botao de editar e classes para textos.
+- `PreMatchPlayerFrameCard`
+  - caminho: `apps/mobile/src/features/teams/components/prematch/PreMatchPlayerFrameCard.tsx`;
+  - card de atleta com moldura usada na pre-selecao, escalacao e banco;
+  - aceita dimensoes parametrizadas e fallback visual de atleta.
+
+### Implementacoes locais ainda nao finais
+
+- `TeamMatchLiveScreen` possui `MatchMomentumTimelinePreview` local para layout.
+- Esse preview nao substitui o componente final `MatchMomentumTimeline`.
+- O placar/topo ao vivo usa celulas locais com `View + skewX` por ajuste visual fino; se o padrao estabilizar, pode virar componente compartilhado depois.
 
 ## Reaproveitados
 

@@ -1,9 +1,9 @@
 ---
 title: Scheduled Matches API
 status: Draft
-version: 1.1.0
+version: 1.2.0
 owner: Product Architecture
-last_update: 2026-07-10
+last_update: 2026-08-05
 related_documents:
   - ./Matches_API.md
   - ../Domain/Matches.md
@@ -96,6 +96,19 @@ POST /api/v1/teams/:team_id/scheduled-matches/:scheduled_match_id/create-match
 - `POST /api/v1/teams/:team_id/scheduled-matches/:scheduled_match_id/create-match`
   - abre a partida operacional vinculada ao compromisso;
   - no caso de dois quadros, a abertura operacional real deve respeitar a estrategia adotada para os quadros.
+
+### Pre-jogo
+
+`Pre-jogo` e o nome de produto para a etapa anterior ao apito inicial.
+
+Ele nao deve ser tratado como inicio automatico da partida. O fluxo deve preparar:
+
+- presenca real no local;
+- selecao/confirmacao por quadro;
+- escalacao final;
+- decisao de abrir uma ou mais partidas operacionais em `matches`.
+
+A UI atual ja expoe o botao `Pre-jogo`, mas ainda nao chama `create-match`.
 
 ## Regras
 
@@ -311,7 +324,8 @@ Cria um compromisso futuro de jogo.
   },
   "opponent_summary": {
     "type": "LOCAL_OPPONENT",
-    "name": "Uniao da Norte"
+    "name": "Uniao da Norte",
+    "contact": null
   },
   "venue_summary": {
     "name": "Quadra da Vila",
@@ -319,6 +333,29 @@ Cria um compromisso futuro de jogo.
   }
 }
 ```
+
+### `opponent_summary.contact`
+
+Quando o adversario e um time cadastrado do app e possui contato ativo compativel com a modalidade/categoria/genero do compromisso, a leitura consolidada pode retornar:
+
+```json
+{
+  "id": "uuid",
+  "person_id": "uuid|null",
+  "user_id": "uuid|null",
+  "display_name": "Bruno Paula",
+  "contact_phone": "(11) 99509-2111",
+  "contact_email": "bruno@example.com",
+  "avatar_url": "https://..."
+}
+```
+
+Regras:
+
+- o contato vem de `team_contacts` + `team_contact_squads` do time adversario;
+- a selecao deve respeitar o mesmo contexto operacional do compromisso;
+- quando nao houver contato compativel, `contact` deve ser `null`;
+- a leitura do contato nao concede permissao de gestao nem papel operacional no time adversario.
 
 ### `PATCH /api/v1/teams/:team_id/scheduled-matches/:scheduled_match_id`
 

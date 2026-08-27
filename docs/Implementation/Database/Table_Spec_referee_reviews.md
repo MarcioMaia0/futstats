@@ -192,7 +192,7 @@ Casos de uso relevantes:
 
 ### `PRESIDENT`
 
-- nota de gestão com o mesmo peso operacional de `DIRECTOR`;
+- nota de gestão que conta para competência, com o mesmo peso analítico de `DIRECTOR` neste contexto de avaliação;
 - conta para competência.
 
 ### `COACH`
@@ -295,7 +295,7 @@ Nome sugerido:
 3. `counts_for_competence` é derivado do `rater_role`.
 4. Notas de `PLAYER` e `FAN` entram só como resenha.
 5. Notas de `DIRECTOR`, `PRESIDENT` e `COACH` contam para competência.
-6. `PRESIDENT` tem o mesmo peso operacional de `DIRECTOR`.
+6. `PRESIDENT` e `DIRECTOR` têm o mesmo peso analítico neste contexto de avaliação de arbitragem, sem alterar a hierarquia de governança do time.
 7. Só árbitro formal com `referee_id` pode consolidar competência oficial de longo prazo.
 
 ## Regras de consistência contextual

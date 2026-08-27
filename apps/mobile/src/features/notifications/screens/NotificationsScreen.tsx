@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Image, Modal, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Modal, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 
 import { ThemeToggle } from '../../../components/inputs/ThemeToggle';
 import { ThemedTextureBackground } from '../../../components/layout/ThemedTextureBackground';
 import { BackCircleButton } from '../../../components/navigation/BackCircleButton';
-import { TeamExperienceBottomBar } from '../../../components/navigation/TeamExperienceBottomBar';
+import { AppBottomBar } from '../../../components/navigation/AppBottomBar';
+import { PersonAvatarSummary } from '../../../components/person/PersonAvatarSummary';
 import { isBinaryPersonGender, type PersonGender } from '../../../config/personGender';
 import {
   resolveExperienceTheme,
@@ -27,8 +28,10 @@ import {
   type NotificationCardItem,
   type NotificationFilterKey,
 } from '../components/NotificationCard';
+import { MatchReminderNotificationModalDetails } from '../components/modals/MatchReminderNotificationModalDetails';
 import { TeamJoinRequestNotificationModal } from '../components/modals/TeamJoinRequestNotificationModal';
 import {
+  buildApprovalStaffFrameAssignmentsPayload,
   buildApprovalSportContextPayload,
   buildApprovalStaffSquadIdsPayload,
   EMPTY_APPROVAL_TOGGLES,
@@ -41,22 +44,31 @@ import {
   resolveApprovalModeFromToggles,
   type ApprovalPlayerFrameChoice,
   type ApprovalPlayerSportContext,
+  type ApprovalStaffFrameType,
   type ApprovalStaffSportContext,
   type ApprovalToggles,
 } from '../components/modals/teamJoinRequestApproval';
 import {
   approveJoinRequest,
+  approvePersonClaimRequest,
   fetchNotificationsFeed,
   markNotificationRead,
+  rejectPersonClaimRequest,
   rejectJoinRequest,
+  voteTeamPresidencyElection,
 } from '../services/notificationsService';
 
 type NotificationsScreenProps = {
   hasUnreadNotifications?: boolean;
   initialJoinRequestWizardOpen?: boolean;
+  isCurrentUserAppAdmin?: boolean;
+  isProfileMenuOpen?: boolean;
   onBack?: () => void;
+  onCloseProfileMenu?: () => void;
+  onLogoutPress?: () => void;
   onOpenAnalyzeJoinRequest?: (joinRequestId: string, teamId: string) => void;
   onOpenAgenda?: () => void;
+  onOpenProfilePress?: () => void;
   onOpenSettings?: () => void;
   onProfilePress?: () => void;
   onReturnHome?: () => void;
@@ -66,11 +78,6 @@ type NotificationsScreenProps = {
   team?: TeamSummary | null;
   themeOverrides?: TeamExperienceThemeOverrides | null;
 };
-
-type NotificationLeadVisual =
-  | { kind: 'team'; crestUrl?: string | null }
-  | { kind: 'person'; avatarUrl?: string | null }
-  | { kind: 'icon'; icon: ComponentProps<typeof Ionicons>['name'] };
 
 const FILTERS: Array<{ key: NotificationFilterKey; label: string }> = [
   { key: 'all', label: 'Todas' },
@@ -132,8 +139,13 @@ function hookProps(id: string) {
 export function NotificationsScreen({
   hasUnreadNotifications = false,
   initialJoinRequestWizardOpen = false,
+  isCurrentUserAppAdmin = false,
+  isProfileMenuOpen = false,
   onBack,
+  onCloseProfileMenu,
+  onLogoutPress,
   onOpenAgenda,
+  onOpenProfilePress,
   onOpenSettings,
   onProfilePress,
   onReturnHome,
@@ -144,7 +156,7 @@ export function NotificationsScreen({
   themeOverrides = null,
 }: NotificationsScreenProps) {
   const { height } = useWindowDimensions();
-  const [activeFilter, setActiveFilter] = useState<NotificationFilterKey>('team');
+  const [activeFilter, setActiveFilter] = useState<NotificationFilterKey>('all');
   const [notificationsState, setNotificationsState] = useState<NotificationCardItem[]>([]);
   const [selectedNotificationId, setSelectedNotificationId] = useState<string | null>(null);
   const [selectedApprovalMode, setSelectedApprovalMode] = useState<ApprovedMembershipMode | null>(null);
@@ -161,6 +173,7 @@ export function NotificationsScreen({
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [approvalAlertMessage, setApprovalAlertMessage] = useState<string | null>(null);
 
   const experienceAppearance = useMemo(
     () =>
@@ -244,7 +257,7 @@ export function NotificationsScreen({
           return;
         }
 
-        const result = await fetchNotificationsFeed(team);
+        const result = await fetchNotificationsFeed(team, { isAppAdmin: isCurrentUserAppAdmin });
 
         if (!isMounted) {
           return;
@@ -280,7 +293,7 @@ export function NotificationsScreen({
     return () => {
       isMounted = false;
     };
-  }, [initialJoinRequestWizardOpen, onUnreadNotificationsChange, team]);
+  }, [initialJoinRequestWizardOpen, isCurrentUserAppAdmin, onUnreadNotificationsChange, team]);
 
   const selectedNotification = useMemo(
     () => notificationsState.find((item) => item.id === selectedNotificationId) ?? null,
@@ -373,9 +386,9 @@ export function NotificationsScreen({
   );
 
   async function reloadNotifications(options?: { keepModalClosed?: boolean }) {
-    const result = await fetchNotificationsFeed(team);
+    const result = await fetchNotificationsFeed(team, { isAppAdmin: isCurrentUserAppAdmin });
     setNotificationsState(result.items);
-        onUnreadNotificationsChange?.(result.items.some(hasNotificationAttention));
+    onUnreadNotificationsChange?.(result.items.some(hasNotificationAttention));
 
     if (options?.keepModalClosed !== false) {
       setSelectedNotificationId(null);
@@ -391,6 +404,18 @@ export function NotificationsScreen({
   function markNotificationAsReadLocally(id: string) {
     setNotificationsState((current) => {
       const next = current.map((item) => (item.id === id ? { ...item, read: true } : item));
+      onUnreadNotificationsChange?.(next.some(hasNotificationAttention));
+      return next;
+    });
+  }
+
+  function clearJoinRequestNotificationPendingState(joinRequestId: string) {
+    setNotificationsState((current) => {
+      const next = current.map((item) =>
+        item.type === 'TEAM_JOIN_REQUEST_CREATED' && item.joinRequestId === joinRequestId
+          ? { ...item, pendingAction: false, read: true }
+          : item,
+      );
       onUnreadNotificationsChange?.(next.some(hasNotificationAttention));
       return next;
     });
@@ -496,9 +521,44 @@ export function NotificationsScreen({
       return {
         ...nextContexts,
         [squad.id]: {
+          ...nextContexts[squad.id],
           frameType,
           modality: squad.modality,
           squadId: squad.id,
+        },
+      };
+    });
+  }
+
+  function clearPersonClaimNotificationPendingState(personClaimRequestId: string, requestStatus: 'APPROVED' | 'REJECTED') {
+    setNotificationsState((current) => {
+      const next = current.map((item) =>
+        item.type === 'TEAM_PERSON_CLAIM_REQUEST_CREATED' && item.personClaimRequestId === personClaimRequestId
+          ? { ...item, pendingAction: false, read: true, requestStatus }
+          : item,
+      );
+      onUnreadNotificationsChange?.(next.some(hasNotificationAttention));
+      return next;
+    });
+  }
+
+  function handleChangeApprovalPlayerJerseyNumber(squad: TeamSquad, value: string) {
+    setApprovalPlayerSportContexts((contexts) => {
+      if (!compatibleApprovalSquads.some((availableSquad) => availableSquad.id === squad.id)) {
+        return contexts;
+      }
+
+      const currentContext = contexts[squad.id];
+
+      if (!currentContext) {
+        return contexts;
+      }
+
+      return {
+        ...contexts,
+        [squad.id]: {
+          ...currentContext,
+          jerseyNumber: value.replace(/[^0-9]/g, ''),
         },
       };
     });
@@ -522,6 +582,31 @@ export function NotificationsScreen({
         [squad.id]: {
           modality: squad.modality,
           squadId: squad.id,
+        },
+      };
+    });
+  }
+
+  function handleToggleApprovalCommitteeHeadCoachFrame(squad: TeamSquad, frameType: ApprovalStaffFrameType) {
+    setApprovalCommitteeSportContexts((contexts) => {
+      if (!approvalTeamSquads.some((availableSquad) => availableSquad.id === squad.id)) {
+        return contexts;
+      }
+
+      const currentContext = contexts[squad.id] ?? {
+        modality: squad.modality,
+        squadId: squad.id,
+      };
+      const currentFrameTypes = currentContext.headCoachFrameTypes ?? [];
+      const nextFrameTypes = currentFrameTypes.includes(frameType)
+        ? currentFrameTypes.filter((item) => item !== frameType)
+        : [...currentFrameTypes, frameType];
+
+      return {
+        ...contexts,
+        [squad.id]: {
+          ...currentContext,
+          headCoachFrameTypes: nextFrameTypes,
         },
       };
     });
@@ -557,14 +642,20 @@ export function NotificationsScreen({
       setErrorMessage(null);
       await approveJoinRequest(item.joinRequestId, selectedApprovalMode, {
         sportContexts: approvalToggles.player ? buildApprovalSportContextPayload(approvalPlayerSportContexts) : [],
+        staffFrameAssignments: approvalToggles.committee
+          ? buildApprovalStaffFrameAssignmentsPayload(approvalCommitteeSportContexts)
+          : [],
         staffSquadIdsByRole: approvalToggles.committee
           ? { COMMITTEE: buildApprovalStaffSquadIdsPayload(approvalCommitteeSportContexts) }
           : {},
       });
+      clearJoinRequestNotificationPendingState(item.joinRequestId);
       await reloadNotifications();
     } catch (error) {
       console.warn('Could not approve join request.', error);
-      setErrorMessage('Não foi possível aprovar essa solicitação agora.');
+      const approvalErrorMessage = getJoinRequestApprovalErrorMessage(error);
+      setErrorMessage(approvalErrorMessage);
+      setApprovalAlertMessage(approvalErrorMessage);
     } finally {
       setIsSubmitting(false);
     }
@@ -584,10 +675,74 @@ export function NotificationsScreen({
       setIsSubmitting(true);
       setErrorMessage(null);
       await rejectJoinRequest(item.joinRequestId);
+      clearJoinRequestNotificationPendingState(item.joinRequestId);
       await reloadNotifications();
     } catch (error) {
       console.warn('Could not reject join request.', error);
       setErrorMessage('Não foi possível dispensar essa solicitação agora.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleVoteTeamPresidencyElection(item: NotificationCardItem, vote: 'ACCEPTED' | 'REJECTED') {
+    if (item.type !== 'TEAM_PRESIDENCY_ELECTION_OPENED' || !item.presidencyElectionId || !item.canVote) {
+      return;
+    }
+
+    try {
+      setIsSubmitting(true);
+      setErrorMessage(null);
+      await voteTeamPresidencyElection(item.presidencyElectionId, vote);
+      setNotificationsState((current) => {
+        const next = current.map((notification) =>
+          notification.id === item.id ? { ...notification, pendingAction: false, read: true } : notification,
+        );
+        onUnreadNotificationsChange?.(next.some(hasNotificationAttention));
+        return next;
+      });
+      await reloadNotifications();
+    } catch (error) {
+      console.warn('Could not vote on presidency election.', error);
+      setErrorMessage('Não foi possível registrar seu voto agora.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleApprovePersonClaimRequest(item: NotificationCardItem) {
+    if (item.type !== 'TEAM_PERSON_CLAIM_REQUEST_CREATED' || !item.personClaimRequestId || item.requestStatus !== 'PENDING') {
+      return;
+    }
+
+    try {
+      setIsSubmitting(true);
+      setErrorMessage(null);
+      await approvePersonClaimRequest(item.personClaimRequestId);
+      clearPersonClaimNotificationPendingState(item.personClaimRequestId, 'APPROVED');
+      await reloadNotifications();
+    } catch (error) {
+      console.warn('Could not approve person claim request.', error);
+      setErrorMessage('Não foi possível aprovar essa solicitação de histórico agora.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleRejectPersonClaimRequest(item: NotificationCardItem) {
+    if (item.type !== 'TEAM_PERSON_CLAIM_REQUEST_CREATED' || !item.personClaimRequestId || item.requestStatus !== 'PENDING') {
+      return;
+    }
+
+    try {
+      setIsSubmitting(true);
+      setErrorMessage(null);
+      await rejectPersonClaimRequest(item.personClaimRequestId);
+      clearPersonClaimNotificationPendingState(item.personClaimRequestId, 'REJECTED');
+      await reloadNotifications();
+    } catch (error) {
+      console.warn('Could not reject person claim request.', error);
+      setErrorMessage('Não foi possível recusar essa solicitação de histórico agora.');
     } finally {
       setIsSubmitting(false);
     }
@@ -706,10 +861,14 @@ export function NotificationsScreen({
           </ScrollView>
         </View>
 
-        <TeamExperienceBottomBar
+        <AppBottomBar
           activeKey="notifications"
           hasUnreadNotifications={hasUnreadNotifications}
+          isProfileMenuOpen={isProfileMenuOpen}
+          onCloseProfileMenu={onCloseProfileMenu}
           onHomePress={onReturnHome}
+          onLogoutPress={onLogoutPress}
+          onOpenProfilePress={onOpenProfilePress}
           onProfilePress={onProfilePress}
           profileAvatarUrl={profileAvatarUrl}
           theme={experienceTheme}
@@ -732,14 +891,15 @@ export function NotificationsScreen({
                 item={selectedNotification}
                 maxHeight={modalMaxHeight}
                 onApprove={() => void handleApproveJoinRequest(selectedNotification)}
+                onChangePlayerJerseyNumber={handleChangeApprovalPlayerJerseyNumber}
                 onClose={handleCloseNotificationModal}
                 onReject={() => void handleRejectJoinRequest(selectedNotification)}
                 onSelectCommitteeModality={handleSelectApprovalCommitteeModality}
                 onSelectFrameType={handleSelectApprovalPlayerFrameType}
                 onSelectModality={handleSelectApprovalPlayerModality}
+                onToggleCommitteeHeadCoachFrame={handleToggleApprovalCommitteeHeadCoachFrame}
                 onToggleCommitteeSquad={handleToggleApprovalCommitteeSquad}
                 onToggleRole={handleToggleApprovalRole}
-                renderLeadVisual={() => renderNotificationLeadVisual(selectedNotification, experienceTheme)}
                 sportContexts={approvalPlayerSportContexts}
                 theme={experienceTheme}
                 timestampLabel={formatNotificationModalTimestamp(selectedNotification.createdAt)}
@@ -758,55 +918,120 @@ export function NotificationsScreen({
                 >
                 <View className="gap-3" {...hookProps('notifications-modal-body')}>
                   <View className="flex-row items-start gap-3" {...hookProps('notifications-modal-origin')}>
-                    <View className="h-[58px] w-[58px] items-center justify-center" {...hookProps('notifications-modal-origin-avatar')}>
-                      {renderNotificationLeadVisual(selectedNotification, experienceTheme)}
+                    <View className="min-w-0 flex-1" {...hookProps('notifications-modal-origin-copy')}>
+                      <PersonAvatarSummary
+                        avatarBorderColor={experienceTheme.surfaceBase}
+                        avatarUrl={getNotificationAvatarUrl(selectedNotification)}
+                        fallbackIconName={getNotificationFallbackIcon(selectedNotification)}
+                        hookId="notifications-modal-origin-person-summary"
+                        name={getNotificationOriginTitle(selectedNotification)}
+                        nameColor={experienceTheme.accentPrimary}
+                        showName
+                        showNumber={false}
+                        showPositions={false}
+                        supportingText={formatNotificationModalTimestamp(selectedNotification.createdAt)}
+                        supportingTextClassName="text-lg leading-6"
+                        supportingTextColor={experienceTheme.textMuted}
+                        theme={experienceTheme}
+                      />
                     </View>
-                    <View className="min-w-0 flex-1 gap-1" {...hookProps('notifications-modal-origin-copy')}>
-                      <View className="flex-row justify-between">
-                        <View className="flex-1 pr-3">
-                          <Text
-                            className="font-slab text-[1.3rem] leading-6 uppercase"
-                            style={{ color: experienceTheme.accentPrimary }}
-                            {...hookProps('notifications-modal-origin-title')}
-                          >
-                            {getNotificationOriginTitle(selectedNotification)}
-                          </Text>
-                          <Text
-                            className="text-[0.95rem] leading-6"
-                            style={{ color: experienceTheme.textMuted }}
-                            {...hookProps('notifications-modal-timestamp')}
-                          >
-                            {formatNotificationModalTimestamp(selectedNotification.createdAt)}
-                          </Text>
-                        </View>
 
-                        <Pressable
-                          accessibilityRole="button"
-                          className="h-[42px] w-[42px] items-center justify-center rounded-full"
-                          onPress={handleCloseNotificationModal}
-                          {...hookProps('notifications-modal-button-close')}
-                        >
-                          <Ionicons color={experienceTheme.textMuted} name="close" size={18} />
-                        </Pressable>
-                      </View>
-                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      className="h-[42px] w-[42px] items-center justify-center rounded-full"
+                      onPress={handleCloseNotificationModal}
+                      {...hookProps('notifications-modal-button-close')}
+                    >
+                      <Ionicons color={experienceTheme.textMuted} name="close" size={18} />
+                    </Pressable>
                   </View>
 
                   <Text
-                    className="text-[1rem] leading-6"
+                    className="text-base leading-6"
                     style={{ color: experienceTheme.textPrimary }}
                     {...hookProps('notifications-modal-description')}
                   >
                     {getModalDescription(selectedNotification)}
                   </Text>
 
+                  {selectedNotification.type === 'TEAM_PERSON_CLAIM_REQUEST_CREATED' ? (
+                    <PersonClaimComparison
+                      item={selectedNotification}
+                      theme={experienceTheme}
+                    />
+                  ) : null}
+
+                  {selectedNotification.type === 'MATCH_REMINDER' ? (
+                    <MatchReminderNotificationModalDetails item={selectedNotification} theme={experienceTheme} />
+                  ) : null}
+
                 </View>
 
                 <View className="gap-3" {...hookProps('notifications-modal-actions')}>
-                  {selectedNotification.type === 'SOCIAL_CONNECTION_ATTENTION' ? (
+                  {selectedNotification.type === 'TEAM_PERSON_CLAIM_REQUEST_CREATED' && selectedNotification.requestStatus === 'PENDING' ? (
+                    <View className="flex-row gap-3 mt-2" {...hookProps('notifications-modal-person-claim-actions')}>
+                      <Pressable
+                        accessibilityRole="button"
+                        className="min-h-[52px] flex-1 flex-row items-center justify-center gap-2 rounded-lg border px-4"
+                        disabled={isSubmitting}
+                        onPress={() => void handleRejectPersonClaimRequest(selectedNotification)}
+                        style={{ borderColor: experienceTheme.borderDefault, opacity: isSubmitting ? 0.4 : 1 }}
+                        {...hookProps('notifications-modal-button-person-claim-reject')}
+                      >
+                        <Ionicons color={experienceTheme.textMuted} name="close" size={18} />
+                        <Text className="text-xl font-bold leading-6" style={{ color: experienceTheme.textMuted }}>
+                          Recusar
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        accessibilityRole="button"
+                        className="min-h-[52px] flex-1 flex-row items-center justify-center gap-2 rounded-lg px-4"
+                        disabled={isSubmitting}
+                        onPress={() => void handleApprovePersonClaimRequest(selectedNotification)}
+                        style={{ backgroundColor: experienceTheme.accentPrimary, opacity: isSubmitting ? 0.4 : 1 }}
+                        {...hookProps('notifications-modal-button-person-claim-approve')}
+                      >
+                        <Ionicons color={experienceTheme.accentOnPrimary} name="checkmark" size={18} />
+                        <Text className="text-xl font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
+                          Aprovar
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : selectedNotification.type === 'TEAM_PRESIDENCY_ELECTION_OPENED' && selectedNotification.canVote ? (
+                    <View className="flex-row gap-3 mt-2" {...hookProps('notifications-modal-presidency-election-actions')}>
+                      <Pressable
+                        accessibilityRole="button"
+                        className="min-h-[52px] flex-1 flex-row items-center justify-center gap-2 rounded-lg border px-4"
+                        disabled={isSubmitting}
+                        onPress={() => void handleVoteTeamPresidencyElection(selectedNotification, 'REJECTED')}
+                        style={{ borderColor: experienceTheme.borderDefault, opacity: isSubmitting ? 0.4 : 1 }}
+                        {...hookProps('notifications-modal-button-presidency-election-reject')}
+                      >
+                        <Ionicons color={experienceTheme.textMuted} name="close" size={18} />
+                        <Text className="text-xl font-bold leading-6" style={{ color: experienceTheme.textMuted }}>
+                          Recusar
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        accessibilityRole="button"
+                        className="min-h-[52px] flex-1 flex-row items-center justify-center gap-2 rounded-lg px-4"
+                        disabled={isSubmitting}
+                        onPress={() => void handleVoteTeamPresidencyElection(selectedNotification, 'ACCEPTED')}
+                        style={{ backgroundColor: experienceTheme.accentPrimary, opacity: isSubmitting ? 0.4 : 1 }}
+                        {...hookProps('notifications-modal-button-presidency-election-approve')}
+                      >
+                        <Ionicons color={experienceTheme.accentOnPrimary} name="checkmark" size={18} />
+                        <Text className="text-xl font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
+                          Aprovar
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : selectedNotification.type === 'SOCIAL_CONNECTION_ATTENTION' ? (
                     <Pressable
                       accessibilityRole="button"
-                      className="min-h-[52px] items-center justify-center rounded-[18px] px-4"
+                      className="min-h-[52px] items-center justify-center rounded-lg px-4"
                       onPress={() => {
                         handleCloseNotificationModal();
                         onOpenSettings?.();
@@ -814,14 +1039,14 @@ export function NotificationsScreen({
                       style={{ backgroundColor: experienceTheme.accentPrimary }}
                       {...hookProps('notifications-modal-button-open-settings')}
                     >
-                      <Text className="text-[1rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
+                      <Text className="text-xl font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
                         Acessar configurações
                       </Text>
                     </Pressable>
                   ) : selectedNotification.type === 'MATCH_REMINDER' ? (
                     <Pressable
                       accessibilityRole="button"
-                      className="min-h-[52px] items-center justify-center rounded-[18px] px-4"
+                      className="min-h-[52px] items-center justify-center rounded-lg px-4"
                       onPress={() => {
                         handleCloseNotificationModal();
                         onOpenAgenda?.();
@@ -829,19 +1054,19 @@ export function NotificationsScreen({
                       style={{ backgroundColor: experienceTheme.accentPrimary }}
                       {...hookProps('notifications-modal-button-open-agenda')}
                     >
-                      <Text className="text-[1rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
+                      <Text className="text-xl font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
                         Acessar agenda
                       </Text>
                     </Pressable>
                   ) : (
                     <Pressable
                       accessibilityRole="button"
-                      className="min-h-[52px] items-center justify-center rounded-[18px] px-4"
+                      className="min-h-[52px] items-center justify-center rounded-lg px-4"
                       onPress={handleCloseNotificationModal}
                       style={{ backgroundColor: experienceTheme.accentPrimary }}
                       {...hookProps('notifications-modal-button-close-primary')}
                     >
-                      <Text className="text-[1rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
+                      <Text className="text-xl font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
                         Fechar
                       </Text>
                     </Pressable>
@@ -850,6 +1075,65 @@ export function NotificationsScreen({
                 </ScrollView>
               </View>
             ) : null}
+          </View>
+        </Modal>
+        <Modal
+          animationType="fade"
+          transparent
+          visible={Boolean(approvalAlertMessage)}
+          onRequestClose={() => setApprovalAlertMessage(null)}
+        >
+          <View
+            className="flex-1 items-center justify-center px-5"
+            style={{ backgroundColor: 'rgba(0, 0, 0, 0.72)' }}
+            {...hookProps('notifications-modal-approval-alert-overlay')}
+          >
+            <View
+              className="w-full max-w-[340px] gap-4 rounded-xl border p-4"
+              style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault }}
+              {...hookProps('notifications-modal-approval-alert-card')}
+            >
+              <View className="items-center gap-3" {...hookProps('notifications-modal-approval-alert-content')}>
+                <View
+                  className="items-center gap-3 flex-row"
+                >
+                  <View
+                    className="h-[54px] w-[54px] items-center justify-center"
+                    // className="h-[54px] w-[54px] items-center justify-center rounded-full border"
+                    // style={{ borderColor: experienceTheme.accentPrimary, backgroundColor: experienceTheme.surfaceBase }}
+                    {...hookProps('notifications-modal-approval-alert-icon-container')}
+                  >
+                    <Ionicons color={experienceTheme.accentPrimary} name="warning-outline" size={35} />
+                  </View>
+                  <Text
+                    className="font-slab text-3xl uppercase leading-8"
+                    style={{ color: experienceTheme.accentPrimary }}
+                    {...hookProps('notifications-modal-approval-alert-title')}
+                  >
+                    Atenção
+                  </Text>
+                </View>
+                <Text
+                  className="text-center text-base leading-6"
+                  style={{ color: experienceTheme.textPrimary }}
+                  {...hookProps('notifications-modal-approval-alert-message')}
+                >
+                  {approvalAlertMessage}
+                </Text>
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                className="min-h-[52px] items-center justify-center rounded-lg px-4"
+                onPress={() => setApprovalAlertMessage(null)}
+                style={{ backgroundColor: experienceTheme.accentPrimary }}
+                {...hookProps('notifications-modal-approval-alert-button-understood')}
+              >
+                <Text className="text-xl font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }}>
+                  Entendi
+                </Text>
+              </Pressable>
+            </View>
           </View>
         </Modal>
       </View>
@@ -877,7 +1161,152 @@ function buildFakeJoinRequestNotification(team: TeamSummary | null): Notificatio
   };
 }
 
+type PersonClaimRequestNotificationItem = Extract<NotificationCardItem, { type: 'TEAM_PERSON_CLAIM_REQUEST_CREATED' }>;
+
+function PersonClaimComparison({
+  item,
+  theme,
+}: {
+  item: PersonClaimRequestNotificationItem;
+  theme: TeamExperienceTheme;
+}) {
+  return (
+    <View className="gap-3" {...hookProps('notifications-modal-person-claim-comparison')}>
+      <Text
+        className="text-lg font-bold uppercase leading-5"
+        style={{ color: theme.accentPrimary }}
+        {...hookProps('notifications-modal-person-claim-comparison-title')}
+      >
+        Comparação da solicitação
+      </Text>
+
+      <PersonClaimComparisonCard
+        avatarUrl={item.requesterAvatarUrl}
+        birthDate={item.requesterBirthDate}
+        email={item.requesterEmail}
+        hookId="notifications-modal-person-claim-requester"
+        name={item.requesterName}
+        nickname={item.requesterNickname}
+        phone={item.requesterPhone}
+        subtitle="Pessoa solicitante"
+        theme={theme}
+      />
+
+      <PersonClaimComparisonCard
+        avatarUrl={item.sourceAvatarUrl}
+        fullName={item.sourceFullName}
+        hookId="notifications-modal-person-claim-source"
+        name={item.sourceName}
+        nickname={item.sourceNickname}
+        subtitle="Cadastro ou histórico solicitado"
+        theme={theme}
+      />
+    </View>
+  );
+}
+
+function PersonClaimComparisonCard({
+  avatarUrl,
+  birthDate,
+  email,
+  fullName,
+  hookId,
+  name,
+  nickname,
+  phone,
+  subtitle,
+  theme,
+}: {
+  avatarUrl?: string | null;
+  birthDate?: string | null;
+  email?: string | null;
+  fullName?: string | null;
+  hookId: string;
+  name: string;
+  nickname?: string | null;
+  phone?: string | null;
+  subtitle: string;
+  theme: TeamExperienceTheme;
+}) {
+  const rows = [
+    fullName && fullName !== name ? { label: 'Nome completo', value: fullName } : null,
+    nickname ? { label: 'Apelido', value: nickname } : null,
+    phone ? { label: 'Celular', value: phone } : null,
+    email ? { label: 'E-mail', value: email } : null,
+    birthDate ? { label: 'Nascimento', value: formatClaimBirthDate(birthDate) } : null,
+  ].filter(Boolean) as Array<{ label: string; value: string }>;
+
+  return (
+    <View
+      className="gap-3 rounded-lg border p-3"
+      style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault }}
+      {...hookProps(`${hookId}-card`)}
+    >
+      <PersonAvatarSummary
+        avatarBorderColor={theme.surfaceCard}
+        avatarSize={56}
+        avatarUrl={avatarUrl ?? null}
+        fallbackIconName="person-outline"
+        hookId={`${hookId}-summary`}
+        name={name}
+        nameColor={theme.accentPrimary}
+        nameClassName="text-2xl font-slab uppercase leading-6"
+        showName
+        showNumber={false}
+        showPositions={false}
+        supportingText={subtitle}
+        supportingTextClassName="text-base leading-5"
+        supportingTextColor={theme.textMuted}
+        theme={theme}
+      />
+
+      {rows.length ? (
+        <View className="gap-2" {...hookProps(`${hookId}-details`)}>
+          {rows.map((row) => (
+            <View className="flex-row gap-2" key={row.label} {...hookProps(`${hookId}-detail-${normalizeHookSegment(row.label)}`)}>
+              <Text className="w-[92px] text-base font-bold leading-5" style={{ color: theme.textMuted }}>
+                {row.label}
+              </Text>
+              <Text className="min-w-0 flex-1 text-base leading-5" style={{ color: theme.textPrimary }}>
+                {row.value}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function formatClaimBirthDate(value: string) {
+  const date = new Date(`${value}T00:00:00`);
+
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return new Intl.DateTimeFormat('pt-BR').format(date);
+}
+
+function normalizeHookSegment(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
 function getModalDescription(item: NotificationCardItem) {
+  if (item.type === 'TEAM_PERSON_CLAIM_REQUEST_CREATED') {
+    if (item.requestStatus && item.requestStatus !== 'PENDING') {
+      const statusLabel = item.requestStatus === 'APPROVED' ? 'aprovada' : item.requestStatus === 'REJECTED' ? 'recusada' : 'cancelada';
+      return `A solicitação de histórico de ${item.requesterName} para assumir ${item.sourceName} foi ${statusLabel}.`;
+    }
+
+    return `${item.requesterName} solicitou assumir o histórico de ${item.sourceName} no time ${item.teamName}.`;
+  }
+
   if (item.type === 'TEAM_JOIN_REQUEST_CREATED') {
     return `Solicitação para fazer parte do time ${item.teamName}.`;
   }
@@ -885,64 +1314,72 @@ function getModalDescription(item: NotificationCardItem) {
   return item.description;
 }
 
-function getNotificationLeadVisual(item: NotificationCardItem): NotificationLeadVisual {
+function getNotificationAvatarUrl(item: NotificationCardItem) {
+  if (item.type === 'TEAM_PERSON_CLAIM_REQUEST_CREATED') {
+    return item.requesterAvatarUrl ?? null;
+  }
+
+  if (
+    item.type === 'TEAM_PERSON_CLAIM_REQUEST_APPROVED' ||
+    item.type === 'TEAM_PERSON_CLAIM_REQUEST_REJECTED' ||
+    item.type === 'TEAM_PERSON_CLAIM_MERGE_REVERTED'
+  ) {
+    return item.teamCrestUrl ?? null;
+  }
+
   if (item.type === 'TEAM_JOIN_REQUEST_CREATED') {
-    return {
-      kind: 'person',
-      avatarUrl: item.applicantAvatarUrl ?? null,
-    };
+    return item.applicantAvatarUrl ?? null;
+  }
+
+
+  if (item.type === 'TEAM_JOIN_REQUEST_APPROVED' || item.type === 'TEAM_JOIN_REQUEST_REJECTED') {
+    return item.teamCrestUrl ?? null;
+  }
+
+  return null;
+}
+
+function getNotificationFallbackIcon(item: NotificationCardItem): ComponentProps<typeof Ionicons>['name'] {
+  if (item.type === 'TEAM_PERSON_CLAIM_REQUEST_CREATED') {
+    return 'person-outline';
+  }
+
+  if (
+    item.type === 'TEAM_PERSON_CLAIM_REQUEST_APPROVED' ||
+    item.type === 'TEAM_PERSON_CLAIM_REQUEST_REJECTED' ||
+    item.type === 'TEAM_PERSON_CLAIM_MERGE_REVERTED'
+  ) {
+    return 'shield-outline';
+  }
+
+  if (item.type === 'TEAM_JOIN_REQUEST_CREATED') {
+    return 'person-outline';
   }
 
   if (item.type === 'TEAM_JOIN_REQUEST_APPROVED' || item.type === 'TEAM_JOIN_REQUEST_REJECTED') {
-    return {
-      kind: 'team',
-      crestUrl: item.teamCrestUrl ?? null,
-    };
+    return 'shield-outline';
   }
 
-  if (item.type === 'MATCH_REMINDER' || item.type === 'SOCIAL_CONNECTION_ATTENTION' || item.type === 'PLAYER_WELCOME_PUBLISHED') {
-    return {
-      kind: 'icon',
-      icon: item.icon,
-    };
-  }
-
-  return {
-    kind: 'team',
-    crestUrl: item.teamCrestUrl ?? null,
-  };
-}
-
-function renderNotificationLeadVisual(item: NotificationCardItem, theme: TeamExperienceThemeOverrides | { accentPrimary: string }) {
-  const visual = getNotificationLeadVisual(item);
-  const iconName =
-    visual.kind === 'team'
-      ? 'shield-outline'
-      : visual.kind === 'person'
-        ? 'person-outline'
-        : visual.icon;
-  const imageUri = visual.kind === 'team' ? visual.crestUrl : visual.kind === 'person' ? visual.avatarUrl : null;
-  const hasImage = Boolean(imageUri);
-
-  if (hasImage && imageUri) {
-    return (
-      <View
-        className="h-[58px] w-[58px] items-center justify-center overflow-hidden rounded-full"
-        style={{
-          backgroundColor: experienceThemeSurfaceFallback(theme),
-          borderColor: experienceThemeBorderFallback(theme),
-          borderWidth: 1,
-        }}
-      >
-        <Image resizeMode="cover" source={{ uri: imageUri }} style={{ height: '100%', width: '100%' }} />
-      </View>
-    );
-  }
-
-  return <Ionicons color={theme.accentPrimary} name={iconName} size={40} />;
+  return 'icon' in item ? item.icon : 'notifications-outline';
 }
 
 function getNotificationOriginTitle(item: NotificationCardItem) {
+  if (item.type === 'TEAM_PERSON_CLAIM_REQUEST_CREATED') {
+    return item.requesterName;
+  }
+
+  if (item.type === 'TEAM_PERSON_CLAIM_REQUEST_APPROVED') {
+    return 'Histórico vinculado';
+  }
+
+  if (item.type === 'TEAM_PERSON_CLAIM_REQUEST_REJECTED') {
+    return 'Histórico recusado';
+  }
+
+  if (item.type === 'TEAM_PERSON_CLAIM_MERGE_REVERTED') {
+    return 'Histórico desvinculado';
+  }
+
   if (item.type === 'TEAM_JOIN_REQUEST_CREATED') {
     return item.applicantName;
   }
@@ -962,12 +1399,18 @@ function getNotificationOriginTitle(item: NotificationCardItem) {
   return 'Time';
 }
 
-function experienceThemeSurfaceFallback(theme: TeamExperienceThemeOverrides | { accentPrimary: string }) {
-  return 'surfaceBase' in theme && theme.surfaceBase ? theme.surfaceBase : '#121212';
-}
+function getJoinRequestApprovalErrorMessage(error: unknown) {
+  const serializedError = JSON.stringify(error ?? {});
 
-function experienceThemeBorderFallback(theme: TeamExperienceThemeOverrides | { accentPrimary: string }) {
-  return 'borderDefault' in theme && theme.borderDefault ? theme.borderDefault : '#3A3A3A';
+  if (
+    serializedError.includes('uq_team_squad_player_frame_assignments_active_jersey')
+    || serializedError.includes('default_jersey_number')
+    || serializedError.includes('duplicate key value')
+  ) {
+    return 'Este número de camisa já está em uso neste quadro. Altere o número ou deixe o campo vazio para aprovar.';
+  }
+
+  return 'Não foi possível aprovar essa solicitação agora.';
 }
 
 function formatNotificationModalTimestamp(createdAt: string) {

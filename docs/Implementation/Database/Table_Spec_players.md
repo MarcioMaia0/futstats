@@ -3,7 +3,7 @@ title: Table Spec players
 status: Draft
 version: 3.0.0
 owner: Product Architecture
-last_update: 2026-07-10
+last_update: 2026-07-29
 related_documents:
   - Table_Spec_persons.md
   - Table_Spec_team_players.md
@@ -382,11 +382,15 @@ Se o atleta for apenas operacional e nunca for reivindicado por pessoa real, o s
 
 Quando um usuário real reivindica histórico esportivo já criado operacionalmente:
 
-- o `player` do usuário é o destino canônico;
+- a `person` real do usuario e o destino canonico principal;
+- o `player` do usuário é o destino canônico esportivo quando houver merge de atleta;
+- se a pessoa real ainda nao possuir `player`, o backend deve criar o `target_player_id` antes do reapontamento esportivo;
 - o `player` operacional é a origem temporária;
 - os fatos históricos devem ser reatribuídos ao destino;
 - as projeções derivadas devem ser reconstruídas;
 - não se deve somar manualmente tabelas derivadas como verdade final.
+
+O merge de `player` nao substitui o claim de `person`. Ele e uma subetapa quando a pessoa operacional tambem possui identidade esportiva.
 
 ## Regras de atualização
 

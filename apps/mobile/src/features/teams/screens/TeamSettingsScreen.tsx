@@ -16,10 +16,18 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 
 import { ColorPickerModal, normalizeHexColor } from '../../../components/inputs/ColorPickerModal';
+import { PublicationSettingsCard } from '../../../components/settings/PublicationSettingsCard';
 import { ThemeToggle } from '../../../components/inputs/ThemeToggle';
 import { ThemedTextureBackground } from '../../../components/layout/ThemedTextureBackground';
 import { ImagePreviewCard } from '../../../components/media/ImagePreviewCard';
 import { BackCircleButton } from '../../../components/navigation/BackCircleButton';
+import { PersonAvatarSummary } from '../../../components/person/PersonAvatarSummary';
+import {
+  AppThemeEditorModal,
+  buildThemeEditorDraft as buildSharedThemeEditorDraft,
+  buildThemeOverrides as buildSharedThemeOverrides,
+  type AppThemeEditorDraft,
+} from '../../../components/theme/AppThemeEditorModal';
 import {
   resolveAppExperienceTheme,
   resolveExperienceTheme,
@@ -28,9 +36,11 @@ import {
   type UserThemePreferenceKey,
 } from '../../../theme/teamExperienceTheme';
 import { createTemporaryImageUpload } from '../../media/services/temporaryUploadService';
+import { formatContactPhone } from '../../auth/services/signUpService';
 import {
   ATHLETE_SQUAD_GENDER_CATEGORY_OPTIONS,
   getAgeCategoryLabel,
+  getGenderCategoryLabel,
   getModalityLabel,
   getSocialPlatformLabel,
   SPORT_MODALITIES,
@@ -45,6 +55,15 @@ import {
   type SocialConnectionStatus,
   type TeamSocialConnection,
 } from '../services/teamSocialConnectionsService';
+import {
+  archiveTeamContact,
+  fetchTeamContacts,
+  saveTeamContact,
+  searchTeamContactCandidates,
+  type SaveTeamContactPayload,
+  type TeamContact,
+  type TeamContactCandidate,
+} from '../services/teamContactsService';
 import {
   completeInstagramConnection,
   startInstagramConnection,
@@ -76,6 +95,7 @@ import {
 type TeamSettingsScreenProps = {
   initialThemeOverrides?: TeamExperienceThemeOverrides | null;
   onBack?: () => void;
+  onOpenHistoryConsolidations?: () => void;
   onTeamSaved?: (team: TeamSummary) => void;
   onThemeOverridesChange?: (overrides: TeamExperienceThemeOverrides | null) => void;
   preferredThemeKey?: UserThemePreferenceKey | null;
@@ -83,6 +103,7 @@ type TeamSettingsScreenProps = {
 };
 
 type TeamColorKey = 'firstColor' | 'secondColor' | 'thirdColor';
+type TeamPublicationChannelId = 'APP' | SocialPlatform;
 type ThemeTokenKey =
   | 'accentOnPrimary'
   | 'accentPrimary'
@@ -141,19 +162,24 @@ type TeamVenueDraft = {
   regionZone: string;
 };
 
+type TeamContactDraft = {
+  contactEmail: string;
+  contactPhone: string;
+  displayName: string;
+  id: string | null;
+  personId: string | null;
+  selectedAgeCategory: TeamSquadAgeCategory | null;
+  selectedGenderCategory: TeamSquadGenderCategory | null;
+  selectedModality: SportModality | null;
+  teamSquadIds: string[];
+  userId: string | null;
+};
+
 type ModalitySquadConfig = {
   categories: Partial<Record<TeamSquadAgeCategory, TeamSquadGenderCategory[]>>;
 };
 
-type ThemeEditorDraft = {
-  accentOnPrimary: string;
-  accentPrimary: string;
-  borderDefault: string;
-  surfaceBase: string;
-  surfaceCard: string;
-  textMuted: string;
-  textPrimary: string;
-};
+type ThemeEditorDraft = AppThemeEditorDraft;
 
 type ActiveColorTarget =
   | { field: TeamColorKey; scope: 'official' }
@@ -161,6 +187,14 @@ type ActiveColorTarget =
   | null;
 
 const SOCIAL_PLATFORMS: Array<{ label: string; platform: SocialPlatform; icon: React.ComponentProps<typeof Ionicons>['name'] }> = TEAM_SOCIAL_PLATFORM_OPTIONS;
+const TEAM_PUBLICATION_CHANNELS: Array<{ icon: React.ComponentProps<typeof Ionicons>['name']; id: TeamPublicationChannelId; label: string }> = [
+  { id: 'APP', label: 'Futstats', icon: 'football-outline' },
+  ...TEAM_SOCIAL_PLATFORM_OPTIONS.map((option) => ({
+    id: option.platform,
+    label: option.label,
+    icon: option.icon,
+  })),
+];
 const MODALITY_OPTIONS: SportModality[] = SPORT_MODALITIES;
 const SQUAD_AGE_OPTIONS = TEAM_SQUAD_AGE_CATEGORY_OPTIONS;
 const SQUAD_GENDER_OPTIONS = TEAM_SQUAD_GENDER_CATEGORY_OPTIONS;
@@ -199,6 +233,7 @@ function hookProps(id: string) {
 export function TeamSettingsScreen({
   initialThemeOverrides = null,
   onBack,
+  onOpenHistoryConsolidations,
   onTeamSaved,
   onThemeOverridesChange,
   preferredThemeKey = null,
@@ -208,6 +243,7 @@ export function TeamSettingsScreen({
   const isCompact = width < 520;
   const shellWidth = Math.min(width - 32, 760);
   const [draft, setDraft] = useState<TeamSettingsDraft>(() => buildInitialDraft(team));
+  const [selectedPublicationChannel, setSelectedPublicationChannel] = useState<TeamPublicationChannelId>('APP');
   const [crestPreviewUrl, setCrestPreviewUrl] = useState<string | null>(team.crest_url);
   const [isCrestUploading, setIsCrestUploading] = useState(false);
   const [isThemeEditorOpen, setIsThemeEditorOpen] = useState(false);
@@ -218,6 +254,13 @@ export function TeamSettingsScreen({
   const [categoryConfigModalModality, setCategoryConfigModalModality] = useState<SportModality | null>(null);
   const [activeSettingsModality, setActiveSettingsModality] = useState<SportModality>('FUTSAL');
   const [isSocialConnectionsLoading, setIsSocialConnectionsLoading] = useState(true);
+  const [isTeamContactsLoading, setIsTeamContactsLoading] = useState(true);
+  const [isTeamContactModalOpen, setIsTeamContactModalOpen] = useState(false);
+  const [isTeamContactSaving, setIsTeamContactSaving] = useState(false);
+  const [teamContactFeedbackMessage, setTeamContactFeedbackMessage] = useState<string | null>(null);
+  const [teamContacts, setTeamContacts] = useState<TeamContact[]>([]);
+  const [teamContactCandidates, setTeamContactCandidates] = useState<TeamContactCandidate[]>([]);
+  const [teamContactDraft, setTeamContactDraft] = useState<TeamContactDraft>(() => buildEmptyTeamContactDraft());
   const [isVenueModalOpen, setIsVenueModalOpen] = useState(false);
   const [isVenuesLoading, setIsVenuesLoading] = useState(true);
   const [isVenueSaving, setIsVenueSaving] = useState(false);
@@ -332,6 +375,66 @@ export function TeamSettingsScreen({
   useEffect(() => {
     setModalitySquadConfigs(buildModalitySquadConfigs(draft.modalities, teamSquads));
   }, [draft.modalities, teamSquads]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadTeamContacts() {
+      setIsTeamContactsLoading(true);
+
+      try {
+        const contacts = await fetchTeamContacts(team.id);
+
+        if (isMounted) {
+          setTeamContacts(contacts);
+        }
+      } catch (error) {
+        if (isMounted) {
+          const message = error instanceof Error ? error.message : 'Nao foi possivel carregar os contatos do time.';
+          setFeedbackMessage(message);
+        }
+      } finally {
+        if (isMounted) {
+          setIsTeamContactsLoading(false);
+        }
+      }
+    }
+
+    void loadTeamContacts();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [team.id]);
+
+  useEffect(() => {
+    let isMounted = true;
+    const query = teamContactDraft.displayName.trim();
+
+    if (!isTeamContactModalOpen || teamContactDraft.personId || query.length < 2) {
+      setTeamContactCandidates([]);
+      return;
+    }
+
+    const timeout = setTimeout(() => {
+      void searchTeamContactCandidates(team.id, query)
+        .then((candidates) => {
+          if (isMounted) {
+            setTeamContactCandidates(candidates);
+          }
+        })
+        .catch(() => {
+          if (isMounted) {
+            setTeamContactCandidates([]);
+          }
+        });
+    }, 250);
+
+    return () => {
+      isMounted = false;
+      clearTimeout(timeout);
+    };
+  }, [isTeamContactModalOpen, team.id, teamContactDraft.displayName, teamContactDraft.personId]);
 
   useEffect(() => {
     if (!MODALITY_OPTIONS.includes(activeSettingsModality)) {
@@ -694,6 +797,126 @@ export function TeamSettingsScreen({
     setVenueDraft((current) => ({ ...current, [key]: value }));
   }
 
+  function handleOpenNewTeamContactModal() {
+    setTeamContactDraft(buildEmptyTeamContactDraft());
+    setTeamContactCandidates([]);
+    setTeamContactFeedbackMessage(null);
+    setIsTeamContactModalOpen(true);
+  }
+
+  function handleOpenEditTeamContactModal(contact: TeamContact) {
+    setTeamContactDraft(buildTeamContactDraftFromContact(contact, teamSquads));
+    setTeamContactCandidates([]);
+    setTeamContactFeedbackMessage(null);
+    setIsTeamContactModalOpen(true);
+  }
+
+  function updateTeamContactDraft<K extends keyof TeamContactDraft>(key: K, value: TeamContactDraft[K]) {
+    setTeamContactFeedbackMessage(null);
+    setTeamContactDraft((current) => ({ ...current, [key]: value }));
+  }
+
+  function handleSelectTeamContactCandidate(candidate: TeamContactCandidate) {
+    setTeamContactFeedbackMessage(null);
+    setTeamContactDraft((current) => ({
+      ...current,
+      contactEmail: candidate.email ?? current.contactEmail,
+      contactPhone: candidate.contactPhone ? formatContactPhone(candidate.contactPhone) : current.contactPhone,
+      displayName: candidate.displayName ?? candidate.nickname ?? candidate.fullName ?? current.displayName,
+      personId: candidate.personId,
+      userId: candidate.userId,
+    }));
+    setTeamContactCandidates([]);
+  }
+
+  function handleToggleTeamContactSquad(squadId: string) {
+    setTeamContactFeedbackMessage(null);
+    setTeamContactDraft((current) => {
+      const nextSquadIds = current.teamSquadIds.includes(squadId)
+        ? current.teamSquadIds.filter((item) => item !== squadId)
+        : [...current.teamSquadIds, squadId];
+
+      return {
+        ...current,
+        selectedAgeCategory: null,
+        selectedGenderCategory: null,
+        selectedModality: null,
+        teamSquadIds: uniqueValues(nextSquadIds),
+      };
+    });
+  }
+
+  async function handleSaveTeamContact() {
+    const payload: SaveTeamContactPayload = {
+      contactEmail: teamContactDraft.contactEmail,
+      contactPhone: teamContactDraft.contactPhone,
+      displayName: teamContactDraft.displayName,
+      personId: teamContactDraft.personId,
+      teamSquadIds: teamContactDraft.teamSquadIds,
+      userId: teamContactDraft.userId,
+    };
+
+    if (!payload.displayName.trim()) {
+      setTeamContactFeedbackMessage('Informe o nome do contato.');
+      return;
+    }
+
+    if (!payload.contactPhone.trim()) {
+      setTeamContactFeedbackMessage('Informe o telefone do contato.');
+      return;
+    }
+
+    if (!payload.teamSquadIds.length) {
+      setTeamContactFeedbackMessage('Escolha pelo menos um contexto para o contato.');
+      return;
+    }
+
+    setIsTeamContactSaving(true);
+    setTeamContactFeedbackMessage(null);
+    setFeedbackMessage(null);
+
+    try {
+      await saveTeamContact(team.id, teamContactDraft.id, payload);
+      setTeamContacts(await fetchTeamContacts(team.id));
+      setIsTeamContactModalOpen(false);
+      setTeamContactDraft(buildEmptyTeamContactDraft());
+      setFeedbackMessage('Contato do time salvo com sucesso.');
+    } catch (error) {
+      console.warn('Could not save team contact.', error);
+      const message = error instanceof Error ? error.message : 'Nao foi possivel salvar o contato do time.';
+      setTeamContactFeedbackMessage(message);
+    } finally {
+      setIsTeamContactSaving(false);
+    }
+  }
+
+  function handleArchiveTeamContact(contact: TeamContact) {
+    Alert.alert('Remover contato', `Remover ${contact.displayName} dos contatos do time?`, [
+      { style: 'cancel', text: 'Cancelar' },
+      {
+        style: 'destructive',
+        text: 'Remover',
+        onPress: () => void confirmArchiveTeamContact(contact.id),
+      },
+    ]);
+  }
+
+  async function confirmArchiveTeamContact(contactId: string) {
+    setIsTeamContactSaving(true);
+    setFeedbackMessage(null);
+
+    try {
+      await archiveTeamContact(team.id, contactId);
+      setTeamContacts(await fetchTeamContacts(team.id));
+      setFeedbackMessage('Contato removido.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Nao foi possivel remover o contato.';
+      setFeedbackMessage(message);
+    } finally {
+      setIsTeamContactSaving(false);
+    }
+  }
+
   async function handleSaveVenue() {
     setIsVenueSaving(true);
     setFeedbackMessage(null);
@@ -848,7 +1071,7 @@ export function TeamSettingsScreen({
 
       setCrestPreviewUrl(uploadResult.publicUrl);
       updateDraft('crestUploadToken', uploadResult.uploadToken);
-      setFeedbackMessage('Escudo atualizado localmente. Falta conectar o salvamento final.');
+      setFeedbackMessage('Escudo pronto para salvar.');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Não foi possivel enviar o escudo agora.';
       setFeedbackMessage(message);
@@ -872,13 +1095,13 @@ export function TeamSettingsScreen({
     setIsThemeEditorOpen(true);
   }
 
-  function handleApplyColor() {
+  function handleApplyColor(nextColor = colorDraftValue) {
     if (!activeColorTarget) {
       return;
     }
 
-    const normalized = normalizeHexColor(colorDraftValue);
-    if (!normalized && colorDraftValue.trim()) {
+    const normalized = normalizeHexColor(nextColor);
+    if (!normalized && nextColor.trim()) {
       setFeedbackMessage('Informe uma cor hexadecimal válida, como #F2AD24.');
       return;
     }
@@ -914,14 +1137,15 @@ export function TeamSettingsScreen({
     return persistedTheme;
   }
 
-  async function handleApplyThemeEditor() {
-    const nextOverrides = buildThemeOverrides(themeEditorDraft, appExperienceTheme);
-    setAppliedThemeDraft({ ...themeEditorDraft });
+  async function handleApplyThemeEditor(nextDraft?: ThemeEditorDraft | unknown) {
+    const draftToApply = isThemeEditorDraft(nextDraft) ? nextDraft : themeEditorDraft;
+    const nextOverrides = buildThemeOverrides(draftToApply, appExperienceTheme);
+    setAppliedThemeDraft({ ...draftToApply });
     onThemeOverridesChange?.(nextOverrides);
     setIsSavingSettings(true);
 
     try {
-      await persistThemeDraft(themeEditorDraft);
+      await persistThemeDraft(draftToApply);
       setIsThemeEditorOpen(false);
       setFeedbackMessage('Tema do time salvo com sucesso.');
     } catch (error) {
@@ -948,6 +1172,7 @@ export function TeamSettingsScreen({
 
       const savedTeam = await saveTeamSettings(team.id, {
         commentsEnabled: draft.commentsEnabled,
+        crestUploadToken: draft.crestUploadToken,
         defaultPublishTeamEvents: draft.defaultPublishTeamEvents,
         firstColor: draft.firstColor,
         modalityFrameCounts: draft.modalityFrameCounts,
@@ -1101,7 +1326,7 @@ export function TeamSettingsScreen({
               style={{ backgroundColor: experienceTheme.accentPrimary }}
               {...hookProps('team-settings-button-open-theme-editor')}
             >
-              <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }} {...hookProps('team-settings-text-open-theme-editor')}>
+              <Text className="text-xl font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }} {...hookProps('team-settings-text-open-theme-editor')}>
                 Configurar tema do time
               </Text>
             </Pressable>
@@ -1295,16 +1520,16 @@ export function TeamSettingsScreen({
                 </Text>
                 <View className="min-h-[54px] flex-row items-center justify-between gap-3 rounded-lg px-3 py-2" style={{ backgroundColor: experienceTheme.surfaceBase }} {...hookProps(`team-settings-container-modality-${activeSettingsModality.toLowerCase()}-category-summary-content`)}>
                   <View className="min-w-0 flex-1 flex-row flex-wrap gap-2" {...hookProps(`team-settings-container-modality-${activeSettingsModality.toLowerCase()}-category-summary-chips`)}>
-                    {getConfiguredAgeCategories(modalitySquadConfigs[activeSettingsModality]).length ? (
-                      getConfiguredAgeCategories(modalitySquadConfigs[activeSettingsModality]).map((ageCategory) => (
+                    {getConfiguredCategoryGenderSummaries(modalitySquadConfigs[activeSettingsModality]).length ? (
+                      getConfiguredCategoryGenderSummaries(modalitySquadConfigs[activeSettingsModality]).map((summary) => (
                         <View
                           className="min-h-[24px] items-center justify-center rounded-full px-3"
-                          key={ageCategory}
+                          key={`${summary.ageCategory}-${summary.genderCategory}`}
                           style={{ backgroundColor: experienceTheme.surfaceCard }}
-                          {...hookProps(`team-settings-chip-modality-${activeSettingsModality.toLowerCase()}-category-${ageCategory.toLowerCase()}`)}
+                          {...hookProps(`team-settings-chip-modality-${activeSettingsModality.toLowerCase()}-category-${summary.ageCategory.toLowerCase()}-${summary.genderCategory.toLowerCase()}`)}
                         >
-                          <Text className="text-lg py-2 leading-4" style={{ color: experienceTheme.textMuted }} {...hookProps(`team-settings-text-modality-${activeSettingsModality.toLowerCase()}-category-${ageCategory.toLowerCase()}`)}>
-                            {getAgeCategoryLabel(ageCategory)}
+                          <Text className="py-2 text-sm leading-4" style={{ color: experienceTheme.textMuted }} {...hookProps(`team-settings-text-modality-${activeSettingsModality.toLowerCase()}-category-${summary.ageCategory.toLowerCase()}-${summary.genderCategory.toLowerCase()}`)}>
+                            {summary.label}
                           </Text>
                         </View>
                       ))
@@ -1314,19 +1539,25 @@ export function TeamSettingsScreen({
                       </Text>
                     )}
                   </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    className="h-[42px] min-w-[42px] items-center justify-center rounded-full"
+                  <AddCircleButton
+                    hookId={`team-settings-button-modality-${activeSettingsModality.toLowerCase()}-open-category-modal`}
                     onPress={() => handleOpenCategoryConfigModal(activeSettingsModality)}
-                    style={{ backgroundColor: experienceTheme.accentPrimary }}
-                    {...hookProps(`team-settings-button-modality-${activeSettingsModality.toLowerCase()}-open-category-modal`)}
-                  >
-                    <Ionicons color={experienceTheme.accentOnPrimary} name="add-outline" size={24} />
-                  </Pressable>
+                    theme={experienceTheme}
+                  />
                 </View>
               </View>
             </View>
           </View>
+
+          <TeamContactsSettingsCard
+            contacts={teamContacts}
+            isLoading={isTeamContactsLoading}
+            onArchiveContact={handleArchiveTeamContact}
+            onEditContact={handleOpenEditTeamContactModal}
+            onOpenCreate={handleOpenNewTeamContactModal}
+            squads={teamSquads}
+            theme={experienceTheme}
+          />
 
           <View className="gap-4 rounded-xl p-4" 
             style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} 
@@ -1339,16 +1570,12 @@ export function TeamSettingsScreen({
                   Cadastre as quadras usadas pelo time e escolha uma como principal.
                 </Text>
               </View>
-              <Pressable
-                accessibilityRole="button"
-                className="h-[42px] min-w-[42px] flex items-center justify-center rounded-full"
+              <AddCircleButton
                 disabled={isVenueSaving}
+                hookId="team-settings-button-add-venue"
                 onPress={handleOpenNewVenueModal}
-                style={{ backgroundColor: experienceTheme.accentPrimary }}
-                {...hookProps('team-settings-button-add-venue')}
-              >
-                <Text className="text-[1.5rem] font-bold mt-[-7px]" style={{ color: experienceTheme.accentOnPrimary }} {...hookProps('team-settings-text-add-venue')}>+</Text>
-              </Pressable>
+                theme={experienceTheme}
+              />
             </View>
 
             {isVenuesLoading ? (
@@ -1365,14 +1592,14 @@ export function TeamSettingsScreen({
                     <View className="flex-row flex-wrap items-start justify-between gap-3">
                       <View className="min-w-0 flex-1">
                         <View className="flex-row flex-wrap items-center gap-2">
-                          <Text className="text-[1rem] font-bold leading-5" style={{ color: experienceTheme.textPrimary }} {...hookProps(`team-settings-venue-${venue.id}-name`)}>{venue.name}</Text>
+                          <Text className="text-base font-bold leading-5" style={{ color: experienceTheme.textPrimary }} {...hookProps(`team-settings-venue-${venue.id}-name`)}>{venue.name}</Text>
                           {venue.is_primary ? (
                             <View className="rounded-full px-2 py-1" style={{ backgroundColor: `${experienceTheme.accentPrimary}22` }}>
                               <Text className="text-[0.75rem] font-bold leading-3" style={{ color: experienceTheme.accentPrimary }} {...hookProps(`team-settings-venue-${venue.id}-primary-label`)}>Principal</Text>
                             </View>
                           ) : null}
                         </View>
-                        <Text className="mt-1 text-[0.9rem] leading-5" style={{ color: experienceTheme.textMuted }} {...hookProps(`team-settings-venue-${venue.id}-address`)}>{formatVenueAddress(venue)}</Text>
+                        <Text className="mt-1 text-base leading-5" style={{ color: experienceTheme.textMuted }} {...hookProps(`team-settings-venue-${venue.id}-address`)}>{formatVenueAddress(venue)}</Text>
                       </View>
 
                       <View className=" flex-wrap justify-end gap-2" {...hookProps(`team-settings-venue-${venue.id}-actions`)}>
@@ -1425,7 +1652,24 @@ export function TeamSettingsScreen({
             </Pressable>*/}
           </View>
 
-          <View className="gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-community')}>
+          <TeamPublicationSettingsCard
+            draft={draft}
+            experienceTheme={experienceTheme}
+            isSocialConnectionsLoading={isSocialConnectionsLoading}
+            onChangeDraft={updateDraft}
+            onChangeSocial={updateSocial}
+            onDisconnectSocialConnection={handleDisconnectSocialConnection}
+            onSelectChannel={setSelectedPublicationChannel}
+            onStartSocialConnection={handleStartSocialConnection}
+            onToggleSocialPublish={handleToggleSocialPublish}
+            onValidateSocialConnection={handleValidateSocialConnection}
+            selectedChannel={selectedPublicationChannel}
+            socialActionPlatform={socialActionPlatform}
+          />
+
+          {false ? (
+          <>
+          <View className="hidden gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-community')}>
             <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-title-community')}>Comentários e reações</Text>
             <ToggleRow
               hookId="team-settings-toggle-comments"
@@ -1443,7 +1687,7 @@ export function TeamSettingsScreen({
             />
           </View>
 
-          <View className="gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-public-feed')}>
+          <View className="hidden gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-public-feed')}>
             <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-title-public-feed')}>Feed público do time</Text>
             <ToggleRow
               hookId="team-settings-toggle-public-feed"
@@ -1454,7 +1698,7 @@ export function TeamSettingsScreen({
             />
           </View>
 
-          <View className="gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-social-connections')}>
+          <View className="hidden gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-social-connections')}>
             <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-title-social-connections')}>Redes sociais conectadas</Text>
             {isSocialConnectionsLoading ? (
               <Text className="text-base leading-6" style={{ color: experienceTheme.textMuted }} {...hookProps('team-settings-text-social-connections-loading')}>
@@ -1544,8 +1788,51 @@ export function TeamSettingsScreen({
               );
             })}
           </View>
+          </>
+          ) : null}
 
-          <View className="gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-publish-default')}>
+          <View
+            className="gap-3 rounded-xl p-4"
+            style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }}
+            {...hookProps('team-settings-card-history-consolidations')}
+          >
+            <View className="flex-row items-center gap-3" {...hookProps('team-settings-container-history-consolidations-header')}>
+              <Ionicons color={experienceTheme.accentPrimary} name="git-compare-outline" size={22} />
+              <Text
+                className="min-w-0 flex-1 font-slab text-3xl uppercase"
+                style={{ color: experienceTheme.accentPrimary }}
+                {...hookProps('team-settings-title-history-consolidations')}
+              >
+                Consolidações de histórico
+              </Text>
+            </View>
+            <Text
+              className="text-base leading-6"
+              style={{ color: experienceTheme.textMuted }}
+              {...hookProps('team-settings-text-history-consolidations-description')}
+            >
+              Acompanhe vínculos de histórico aprovados e possíveis reversões administrativas.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              className="min-h-[48px] flex-row items-center justify-center gap-2 rounded-lg px-4"
+              onPress={onOpenHistoryConsolidations}
+              style={{ backgroundColor: experienceTheme.accentPrimary, opacity: onOpenHistoryConsolidations ? 1 : 0.6 }}
+              {...hookProps('team-settings-button-history-consolidations-open')}
+            >
+              <Ionicons color={experienceTheme.accentOnPrimary} name="git-compare-outline" size={18} />
+              <Text
+                className="text-base font-bold leading-5"
+                style={{ color: experienceTheme.accentOnPrimary }}
+                {...hookProps('team-settings-text-history-consolidations-open')}
+              >
+                Ver consolidações
+              </Text>
+            </Pressable>
+          </View>
+
+          {false ? (
+          <View className="hidden gap-4 rounded-xl p-4" style={{ backgroundColor: experienceTheme.surfaceCard, borderColor: experienceTheme.borderDefault, borderWidth: 1 }} {...hookProps('team-settings-card-publish-default')}>
             <Text className="font-slab text-3xl uppercase" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-title-publish-default')}>Preferência de publicação</Text>
             <ToggleRow
               hookId="team-settings-toggle-default-publish-events"
@@ -1555,6 +1842,7 @@ export function TeamSettingsScreen({
               theme={experienceTheme}
             />
           </View>
+          ) : null}
           </>
 
           {feedbackMessage ? (
@@ -1571,14 +1859,43 @@ export function TeamSettingsScreen({
             {...hookProps('team-settings-button-save')}
             style={{ backgroundColor: experienceTheme.accentPrimary }}
           >
-            <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }} {...hookProps('team-settings-text-save')}>
+            <Text className="text-xl font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }} {...hookProps('team-settings-text-save')}>
               {isSavingSettings ? 'Salvando tema...' : 'Salvar alterações'}
             </Text>
           </Pressable>
           </View>
         </ScrollView>
 
-        <Modal animationType="slide" visible={isThemeEditorOpen} transparent={false} onRequestClose={() => setIsThemeEditorOpen(false)}>
+        <AppThemeEditorModal
+          baseTheme={appExperienceTheme}
+          hookId="team-settings"
+          initialTheme={themeEditorDraft}
+          isCompact={isCompact}
+          isSaving={isSavingSettings}
+          onApply={handleApplyThemeEditor}
+          onClose={() => setIsThemeEditorOpen(false)}
+          onDraftChange={setThemeEditorDraft}
+          shellWidth={shellWidth}
+          title="Tema do time"
+          visible={isThemeEditorOpen}
+        />
+
+        <TeamContactEditorModal
+          candidates={teamContactCandidates}
+          draft={teamContactDraft}
+          feedbackMessage={teamContactFeedbackMessage}
+          isSaving={isTeamContactSaving}
+          onChangeDraft={updateTeamContactDraft}
+          onClose={() => setIsTeamContactModalOpen(false)}
+          onSave={handleSaveTeamContact}
+          onSelectCandidate={handleSelectTeamContactCandidate}
+          onToggleSquad={handleToggleTeamContactSquad}
+          squads={teamSquads}
+          theme={experienceTheme}
+          visible={isTeamContactModalOpen}
+        />
+
+        <Modal animationType="slide" visible={false} transparent={false} onRequestClose={() => setIsThemeEditorOpen(false)}>
           <View className="flex-1" style={{ backgroundColor: experienceTheme.surfaceBase }}>
             <View className="flex-1 bg-transparent" {...hookProps('team-settings-modal-theme-editor')}>
               <ScrollView
@@ -1693,7 +2010,7 @@ export function TeamSettingsScreen({
 
         <ColorPickerModal
           hookId="team-settings-modal-color-picker"
-          onApply={() => handleApplyColor()}
+          onApply={handleApplyColor}
           onChange={setColorDraftValue}
           onClose={() => setActiveColorTarget(null)}
           showHexInput
@@ -1776,7 +2093,7 @@ export function TeamSettingsScreen({
                 </Text>
               </View>
               <Pressable className="h-9 w-9 items-center justify-center rounded-full" onPress={() => setIsVenueModalOpen(false)} {...hookProps('team-settings-modal-venue-button-close')}>
-                <Text className="text-[1.1rem] font-bold" style={{ color: experienceTheme.textMuted }} {...hookProps('team-settings-modal-venue-text-close')}>x</Text>
+                <Text className="text-base font-bold" style={{ color: experienceTheme.textMuted }} {...hookProps('team-settings-modal-venue-text-close')}>x</Text>
               </Pressable>
             </View>
 
@@ -1856,10 +2173,10 @@ export function TeamSettingsScreen({
             </View>
 
             <Pressable className="min-h-[54px] items-center justify-center rounded-lg px-[18px]" disabled={isVenueSaving} onPress={() => void handleSaveVenue()} style={{ backgroundColor: experienceTheme.accentPrimary }} {...hookProps('team-settings-modal-venue-button-save')}>
-              <Text className="text-[1.2rem] font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }} {...hookProps('team-settings-modal-venue-text-save')}>{isVenueSaving ? 'Salvando...' : 'Salvar quadra'}</Text>
+              <Text className="text-xl font-bold leading-6" style={{ color: experienceTheme.accentOnPrimary }} {...hookProps('team-settings-modal-venue-text-save')}>{isVenueSaving ? 'Salvando...' : 'Salvar quadra'}</Text>
             </Pressable>
             <Pressable className="min-h-[54px] items-center justify-center rounded-lg px-[18px]" disabled={isVenueSaving} onPress={() => setIsVenueModalOpen(false)} style={{ borderColor: experienceTheme.accentPrimary, borderWidth: 1 }} {...hookProps('team-settings-modal-venue-button-cancel')}>
-              <Text className="text-[1rem] font-bold leading-6" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-modal-venue-text-cancel')}>Cancelar</Text>
+              <Text className="text-base font-bold leading-6" style={{ color: experienceTheme.accentPrimary }} {...hookProps('team-settings-modal-venue-text-cancel')}>Cancelar</Text>
             </Pressable>
           </View>
         </View>
@@ -1869,8 +2186,333 @@ export function TeamSettingsScreen({
   );
 }
 
+function TeamContactsSettingsCard({
+  contacts,
+  isLoading,
+  onArchiveContact,
+  onEditContact,
+  onOpenCreate,
+  squads,
+  theme,
+}: {
+  contacts: TeamContact[];
+  isLoading: boolean;
+  onArchiveContact: (contact: TeamContact) => void;
+  onEditContact: (contact: TeamContact) => void;
+  onOpenCreate: () => void;
+  squads: TeamSquad[];
+  theme: TeamExperienceTheme;
+}) {
+  return (
+    <View
+      className="gap-4 rounded-xl p-4"
+      style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault, borderWidth: 1 }}
+      {...hookProps('team-settings-card-team-contacts')}
+    >
+      <View className="flex-row items-start justify-between gap-3">
+        <View className="min-w-0 flex-1" {...hookProps('team-settings-container-team-contacts-heading')}>
+          <Text className="font-slab text-3xl uppercase" style={{ color: theme.accentPrimary }} {...hookProps('team-settings-title-team-contacts')}>
+            Contato do time
+          </Text>
+          <Text className="mt-1 text-base leading-6" style={{ color: theme.textMuted }} {...hookProps('team-settings-text-team-contacts-description')}>
+            Defina quem responde pelos contatos de jogo em cada contexto.
+          </Text>
+        </View>
+        <AddCircleButton
+          hookId="team-settings-button-add-team-contact"
+          onPress={onOpenCreate}
+          theme={theme}
+        />
+      </View>
+
+      {isLoading ? (
+        <Text className="text-base leading-6" style={{ color: theme.textMuted }} {...hookProps('team-settings-text-team-contacts-loading')}>
+          Carregando contatos...
+        </Text>
+      ) : contacts.length ? (
+        <View className="gap-3" {...hookProps('team-settings-container-team-contacts-list')}>
+          {contacts.map((contact) => (
+            <View
+              className="gap-3 rounded-lg border p-3"
+              key={contact.id}
+              style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault }}
+              {...hookProps(`team-settings-team-contact-${contact.id}`)}
+            >
+              <View className="flex-row items-start gap-3">
+                <View className="min-w-0 flex-1">
+                  <PersonAvatarSummary
+                    avatarSize={54}
+                    avatarUrl={contact.avatarUrl}
+                    hookId={`team-settings-team-contact-${contact.id}-summary`}
+                    name={contact.displayName}
+                    nameClassName="text-base font-bold uppercase leading-5"
+                    showNumber={false}
+                    showPositions={false}
+                    supportingText={contact.username ? `@${contact.username}` : contact.contactPhone}
+                    supportingTextClassName="text-sm leading-5"
+                    theme={theme}
+                  />
+                </View>
+                <View className="flex-row gap-1">
+                  <VenueActionButton
+                    enabledIcon
+                    hookId={`team-settings-team-contact-${contact.id}-button-edit`}
+                    iconType="edit"
+                    label="Editar"
+                    onPress={() => onEditContact(contact)}
+                    theme={theme}
+                  />
+                  <VenueActionButton
+                    destructive
+                    enabledIcon
+                    hookId={`team-settings-team-contact-${contact.id}-button-remove`}
+                    iconType="remove"
+                    label="Remover"
+                    onPress={() => onArchiveContact(contact)}
+                    theme={theme}
+                  />
+                </View>
+              </View>
+
+              <View className="flex-row flex-wrap gap-2" {...hookProps(`team-settings-team-contact-${contact.id}-contexts`)}>
+                {buildTeamContactContextLabels(contact.squads, squads).map((label) => (
+                  <View className="rounded-full px-3 py-1" key={label} style={{ backgroundColor: theme.surfaceCard }}>
+                    <Text className="text-sm font-bold leading-4" style={{ color: theme.textMuted }}>
+                      {label}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : (
+        <Text className="text-base leading-6" style={{ color: theme.textMuted }} {...hookProps('team-settings-text-team-contacts-empty')}>
+          Nenhum contato cadastrado ainda.
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function TeamContactEditorModal({
+  candidates,
+  draft,
+  feedbackMessage,
+  isSaving,
+  onChangeDraft,
+  onClose,
+  onSave,
+  onSelectCandidate,
+  onToggleSquad,
+  squads,
+  theme,
+  visible,
+}: {
+  candidates: TeamContactCandidate[];
+  draft: TeamContactDraft;
+  feedbackMessage?: string | null;
+  isSaving: boolean;
+  onChangeDraft: <K extends keyof TeamContactDraft>(key: K, value: TeamContactDraft[K]) => void;
+  onClose: () => void;
+  onSave: () => void;
+  onSelectCandidate: (candidate: TeamContactCandidate) => void;
+  onToggleSquad: (squadId: string) => void;
+  squads: TeamSquad[];
+  theme: TeamExperienceTheme;
+  visible: boolean;
+}) {
+  const activeSquads = squads.filter((squad) => squad.status === 'ACTIVE');
+  const modalityOptions = uniqueValues(activeSquads.map((squad) => squad.modality));
+
+  return (
+    <Modal animationType="fade" onRequestClose={onClose} transparent visible={visible}>
+      <View className="flex-1 items-center justify-center bg-black/75 px-4" {...hookProps('team-settings-team-contact-modal-overlay')}>
+        <View
+          className="w-full max-w-[430px] overflow-hidden rounded-xl border"
+          style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault, maxHeight: '90%' }}
+          {...hookProps('team-settings-team-contact-modal-card')}
+        >
+          <ScrollView contentContainerClassName="gap-4 p-4" showsVerticalScrollIndicator={false}>
+            <View className="flex-row items-start justify-between gap-3">
+              <View className="min-w-0 flex-1">
+                <Text className="font-slab text-3xl uppercase" style={{ color: theme.accentPrimary }}>
+                  Contato do time
+                </Text>
+                <Text className="text-base leading-5" style={{ color: theme.textMuted }}>
+                  Cadastre o responsavel pelos contatos de jogo.
+                </Text>
+              </View>
+              <Pressable accessibilityRole="button" className="h-10 w-10 items-center justify-center rounded-lg" onPress={onClose}>
+                <Ionicons color={theme.accentPrimary} name="close" size={20} />
+              </Pressable>
+            </View>
+
+            <View className="relative z-10">
+              <SettingsField
+                hookId="team-settings-team-contact-field-name"
+                label="Nome do contato"
+                onChangeText={(value) => {
+                  onChangeDraft('displayName', value);
+                  if (draft.personId) {
+                    onChangeDraft('personId', null);
+                    onChangeDraft('userId', null);
+                  }
+                }}
+                placeholder="Digite nome, apelido ou @username"
+                theme={theme}
+                value={draft.displayName}
+              />
+              {candidates.length ? (
+                <View
+                  className="absolute left-0 right-0 top-[76px] z-20 overflow-hidden rounded-lg border"
+                  style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault }}
+                  {...hookProps('team-settings-team-contact-candidates')}
+                >
+                  {candidates.map((candidate) => (
+                    <Pressable
+                      accessibilityRole="button"
+                      className="border-b p-3"
+                      key={candidate.teamMemberId}
+                      onPress={() => onSelectCandidate(candidate)}
+                      style={{ borderColor: `${theme.borderDefault}70` }}
+                      {...hookProps(`team-settings-team-contact-candidate-${candidate.teamMemberId}`)}
+                    >
+                      <PersonAvatarSummary
+                        avatarSize={42}
+                        avatarUrl={candidate.avatarUrl}
+                        hookId={`team-settings-team-contact-candidate-${candidate.teamMemberId}-summary`}
+                        name={candidate.displayName ?? candidate.nickname ?? candidate.fullName}
+                        nameClassName="text-base font-bold uppercase leading-5"
+                        showNumber={false}
+                        showPositions={false}
+                        supportingText={candidate.username ? `@${candidate.username}` : candidate.fullName}
+                        supportingTextClassName="text-sm leading-4"
+                        theme={theme}
+                      />
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+            </View>
+
+            <SettingsField
+              hookId="team-settings-team-contact-field-phone"
+              keyboardType="phone-pad"
+              label="Telefone"
+              onChangeText={(value) => onChangeDraft('contactPhone', formatContactPhone(value))}
+              placeholder="Telefone com DDD"
+              theme={theme}
+              value={draft.contactPhone}
+            />
+
+            <SettingsField
+              hookId="team-settings-team-contact-field-email"
+              keyboardType="email-address"
+              label="E-mail"
+              onChangeText={(value) => onChangeDraft('contactEmail', value)}
+              placeholder="Opcional"
+              theme={theme}
+              value={draft.contactEmail}
+            />
+
+            <View
+              className="gap-3"
+              {...hookProps('team-settings-team-contact-context-picker')}
+            >
+              <Text className="font-slab text-2xl uppercase leading-6" style={{ color: theme.accentPrimary }}>
+                Contexto
+              </Text>
+
+              <View className="gap-3" {...hookProps('team-settings-team-contact-context-squads')}>
+                {modalityOptions.map((modality) => {
+                  const modalitySquads = activeSquads.filter((squad) => squad.modality === modality);
+
+                  if (!modalitySquads.length) {
+                    return null;
+                  }
+
+                  return (
+                    <View className="gap-2" key={modality} {...hookProps(`team-settings-team-contact-context-modality-${modality.toLowerCase()}`)}>
+                      <Text className="text-sm font-bold uppercase leading-4" style={{ color: theme.textMuted }}>
+                        {getModalityLabel(modality)}
+                      </Text>
+                      <View className="flex-row flex-wrap gap-2" {...hookProps(`team-settings-team-contact-context-modality-${modality.toLowerCase()}-squads`)}>
+                        {modalitySquads.map((squad) => {
+                          const isSelected = draft.teamSquadIds.includes(squad.id);
+
+                          return (
+                            <Pressable
+                              accessibilityRole="button"
+                              className="min-h-[38px] items-center justify-center rounded-lg border px-3"
+                              key={squad.id}
+                              onPress={() => onToggleSquad(squad.id)}
+                              style={{
+                                backgroundColor: isSelected ? theme.accentPrimary : theme.surfaceBase,
+                                borderColor: isSelected ? theme.accentPrimary : theme.borderDefault,
+                              }}
+                              {...hookProps(`team-settings-team-contact-context-squad-${squad.id}`)}
+                            >
+                              <Text
+                                className="text-base font-bold leading-4"
+                                style={{ color: isSelected ? theme.accentOnPrimary : theme.textPrimary }}
+                              >
+                                {getTeamContactSquadLabel(squad)}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+
+              {/*<View className="flex-row flex-wrap gap-2">
+                {buildTeamContactDraftContextLabels(draft, activeSquads).map((label) => (
+                  <View className="rounded-full px-3 py-1" key={label} style={{ backgroundColor: theme.surfaceCard }}>
+                    <Text className="text-sm font-bold leading-4" style={{ color: theme.textMuted }}>
+                      {label}
+                    </Text>
+                  </View>
+                ))}
+              </View>*/}
+            </View>
+
+            {feedbackMessage ? (
+              <View
+                className="rounded-lg border px-3 py-2"
+                style={{ backgroundColor: theme.surfaceBase, borderColor: theme.accentPrimary }}
+                {...hookProps('team-settings-team-contact-feedback')}
+              >
+                <Text className="text-sm font-bold leading-5" style={{ color: theme.accentPrimary }}>
+                  {feedbackMessage}
+                </Text>
+              </View>
+            ) : null}
+
+            <Pressable
+              accessibilityRole="button"
+              className="min-h-[52px] items-center justify-center rounded-lg px-4"
+              disabled={isSaving}
+              onPress={onSave}
+              style={{ backgroundColor: theme.accentPrimary, opacity: isSaving ? 0.6 : 1 }}
+              {...hookProps('team-settings-team-contact-button-save')}
+            >
+              <Text className="text-xl font-bold leading-6" style={{ color: theme.accentOnPrimary }}>
+                {isSaving ? 'Salvando...' : 'Salvar contato'}
+              </Text>
+            </Pressable>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 function SettingsField({
   hookId,
+  keyboardType = 'default',
   label,
   labelFont = 'slab',
   labelTone = 'accent',
@@ -1880,6 +2522,7 @@ function SettingsField({
   value,
 }: {
   hookId: string;
+  keyboardType?: React.ComponentProps<typeof TextInput>['keyboardType'];
   label: string;
   labelFont?: 'slab' | 'system';
   labelTone?: 'accent' | 'muted' | 'primary';
@@ -1891,7 +2534,7 @@ function SettingsField({
   return (
     <View className="gap-2" {...hookProps(`${hookId}-container`)}>
       <Text
-        className={labelFont === 'system' ? 'text-xl leading-6' : 'font-slab text-xl leading-6 uppercase'}
+        className={labelFont === 'system' ? 'text-2xl leading-6' : 'font-slab text-2xl leading-6 uppercase'}
         style={{
           color:
             labelTone === 'muted'
@@ -1905,6 +2548,7 @@ function SettingsField({
       </Text>
       <TextInput
         className="min-h-[50px] rounded-lg px-4 text-base leading-6"
+        keyboardType={keyboardType}
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor={theme.textMuted}
@@ -1913,6 +2557,178 @@ function SettingsField({
         {...hookProps(hookId)}
       />
     </View>
+  );
+}
+
+function TeamPublicationSettingsCard({
+  draft,
+  experienceTheme,
+  isSocialConnectionsLoading,
+  onChangeDraft,
+  onChangeSocial,
+  onDisconnectSocialConnection,
+  onSelectChannel,
+  onStartSocialConnection,
+  onToggleSocialPublish,
+  onValidateSocialConnection,
+  selectedChannel,
+  socialActionPlatform,
+}: {
+  draft: TeamSettingsDraft;
+  experienceTheme: TeamExperienceTheme;
+  isSocialConnectionsLoading: boolean;
+  onChangeDraft: <K extends keyof TeamSettingsDraft>(key: K, value: TeamSettingsDraft[K]) => void;
+  onChangeSocial: (platform: SocialPlatform, patch: Partial<SocialAccountDraft>) => void;
+  onDisconnectSocialConnection: (platform: SocialPlatform) => void;
+  onSelectChannel: (channel: TeamPublicationChannelId) => void;
+  onStartSocialConnection: (platform: SocialPlatform) => void;
+  onToggleSocialPublish: (platform: SocialPlatform, value: boolean) => void;
+  onValidateSocialConnection: (platform: SocialPlatform) => void;
+  selectedChannel: TeamPublicationChannelId;
+  socialActionPlatform: SocialPlatform | null;
+}) {
+  const selectedSocialChannel = selectedChannel === 'APP' ? null : selectedChannel as SocialPlatform;
+  const selectedSocialOption = selectedSocialChannel
+    ? SOCIAL_PLATFORMS.find((item) => item.platform === selectedSocialChannel)
+    : null;
+  const selectedSocialDraft = selectedSocialChannel ? draft.socialAccounts[selectedSocialChannel] : null;
+
+  return (
+    <PublicationSettingsCard
+      channels={TEAM_PUBLICATION_CHANNELS}
+      hookId="team-settings-card-publishing"
+      onSelectChannel={onSelectChannel}
+      selectedChannel={selectedChannel}
+      subtitle="Configure feed, interações e redes sociais do time."
+      theme={experienceTheme}
+      title="Publicações"
+      renderSelectedChannel={() => (
+        <>
+          <View className="flex-row items-center gap-3">
+            <Ionicons color={experienceTheme.accentPrimary} name={selectedSocialOption?.icon ?? 'football-outline'} size={22} />
+            <Text className="font-slab text-xl uppercase leading-6" style={{ color: experienceTheme.accentPrimary }}>
+              {selectedSocialOption?.label ?? 'Futstats'}
+            </Text>
+          </View>
+
+          {selectedChannel === 'APP' ? (
+            <View className="gap-3">
+              <ToggleRow
+                hookId="team-settings-toggle-public-feed"
+                label="Permitir feed público"
+                onValueChange={(value) => onChangeDraft('publicFeedEnabled', value)}
+                theme={experienceTheme}
+                value={draft.publicFeedEnabled}
+              />
+              <ToggleRow
+                hookId="team-settings-toggle-comments"
+                label="Permitir comentários"
+                onValueChange={(value) => onChangeDraft('commentsEnabled', value)}
+                theme={experienceTheme}
+                value={draft.commentsEnabled}
+              />
+              <ToggleRow
+                hookId="team-settings-toggle-reactions"
+                label="Permitir reações"
+                onValueChange={(value) => onChangeDraft('reactionsEnabled', value)}
+                theme={experienceTheme}
+                value={draft.reactionsEnabled}
+              />
+              <ToggleRow
+                hookId="team-settings-toggle-default-publish-events"
+                label="Sugerir publicação dos eventos do time"
+                onValueChange={(value) => onChangeDraft('defaultPublishTeamEvents', value)}
+                theme={experienceTheme}
+                value={draft.defaultPublishTeamEvents}
+              />
+            </View>
+          ) : selectedSocialChannel && selectedSocialDraft ? (
+            <View className="gap-3">
+              {isSocialConnectionsLoading ? (
+                <Text className="text-base leading-6" style={{ color: experienceTheme.textMuted }} {...hookProps('team-settings-text-social-connections-loading')}>
+                  Carregando conexões salvas...
+                </Text>
+              ) : null}
+              <SettingsField
+                hookId={`team-settings-field-social-handle-${selectedSocialChannel.toLowerCase()}`}
+                label="Handle ou URL pública"
+                labelFont="system"
+                labelTone="primary"
+                onChangeText={(value) => onChangeSocial(selectedSocialChannel, { handle: value })}
+                placeholder={`Ex.: @seu${(selectedSocialOption?.label ?? '').toLowerCase()}`}
+                theme={experienceTheme}
+                value={selectedSocialDraft.handle}
+              />
+              <SettingsField
+                hookId={`team-settings-field-social-url-${selectedSocialChannel.toLowerCase()}`}
+                label="URL pública"
+                labelFont="system"
+                labelTone="muted"
+                onChangeText={(value) => onChangeSocial(selectedSocialChannel, { channelUrl: value })}
+                placeholder="https://..."
+                theme={experienceTheme}
+                value={selectedSocialDraft.channelUrl}
+              />
+              <View className="gap-3" {...hookProps(`team-settings-container-social-${selectedSocialChannel.toLowerCase()}-status`)}>
+                <Text className="text-xl leading-5" style={{ color: experienceTheme.textMuted }}>
+                  Status da conexão
+                </Text>
+                <View
+                  className="rounded-lg px-3 py-2"
+                  style={{ borderColor: getSocialStatusColor(selectedSocialDraft.status, experienceTheme), borderWidth: 1 }}
+                  {...hookProps(`team-settings-container-social-${selectedSocialChannel.toLowerCase()}-status-badge`)}
+                >
+                  <Text className="text-base" style={{ color: getSocialStatusColor(selectedSocialDraft.status, experienceTheme) }}>
+                    {getSocialStatusLabel(selectedSocialDraft.status)}
+                  </Text>
+                </View>
+                {selectedSocialDraft.lastValidatedAt ? (
+                  <Text className="text-base" style={{ color: experienceTheme.textMuted }}>
+                    Última validação: {formatValidationDate(selectedSocialDraft.lastValidatedAt)}
+                  </Text>
+                ) : null}
+                {socialActionPlatform === selectedSocialChannel ? (
+                  <Text className="text-base" style={{ color: experienceTheme.textMuted }}>
+                    Sincronizando com o banco...
+                  </Text>
+                ) : null}
+                <View className="flex-row flex-wrap gap-2" {...hookProps(`team-settings-container-social-${selectedSocialChannel.toLowerCase()}-actions`)}>
+                  <SmallActionButton
+                    hookId={`team-settings-button-social-connect-${selectedSocialChannel.toLowerCase()}`}
+                    label={selectedSocialDraft.status === 'CONNECTED' ? 'Reconectar conta' : 'Conectar conta'}
+                    onPress={() => onStartSocialConnection(selectedSocialChannel)}
+                    theme={experienceTheme}
+                    variant="primary"
+                  />
+                  <SmallActionButton
+                    hookId={`team-settings-button-social-validate-${selectedSocialChannel.toLowerCase()}`}
+                    label="Validar conexão"
+                    onPress={() => onValidateSocialConnection(selectedSocialChannel)}
+                    theme={experienceTheme}
+                    variant="secondary"
+                  />
+                  <SmallActionButton
+                    hookId={`team-settings-button-social-disconnect-${selectedSocialChannel.toLowerCase()}`}
+                    label="Desconectar"
+                    onPress={() => onDisconnectSocialConnection(selectedSocialChannel)}
+                    theme={experienceTheme}
+                    variant="ghost"
+                  />
+                </View>
+                <ToggleRow
+                  compact
+                  hookId={`team-settings-toggle-social-${selectedSocialChannel.toLowerCase()}`}
+                  label="Publicar eventos nesta rede"
+                  onValueChange={(value) => onToggleSocialPublish(selectedSocialChannel, value)}
+                  theme={experienceTheme}
+                  value={selectedSocialDraft.publishEnabled}
+                />
+              </View>
+            </View>
+          ) : null}
+        </>
+      )}
+    />
   );
 }
 
@@ -1996,7 +2812,7 @@ function CategoryGenderToggleRow({
                 : 'min-w-0 flex-1 flex-row items-center justify-end gap-3';
             return (
               <View className={classNameGenre} key={value}>
-                <Text className="min-w-0 text-[18px] leading-6" style={{ color: theme.textPrimary }} numberOfLines={1}>
+                <Text className="min-w-0 text-lg leading-6" style={{ color: theme.textPrimary }} numberOfLines={1}>
                   {value === 'MALE' ? 'Masculino' : 'Feminino'}
                 </Text>
                 <ThemeToggle
@@ -2011,6 +2827,31 @@ function CategoryGenderToggleRow({
         </View>
       ) : null}
     </View>
+  );
+}
+
+function AddCircleButton({
+  disabled = false,
+  hookId,
+  onPress,
+  theme,
+}: {
+  disabled?: boolean;
+  hookId: string;
+  onPress: () => void;
+  theme: TeamExperienceTheme;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      className="h-9 w-9 items-center justify-center rounded-full"
+      disabled={disabled}
+      onPress={onPress}
+      style={{ backgroundColor: theme.accentPrimary, opacity: disabled ? 0.55 : 1 }}
+      {...hookProps(hookId)}
+    >
+      <Ionicons color={theme.accentOnPrimary} name="add" size={22} />
+    </Pressable>
   );
 }
 
@@ -2134,6 +2975,104 @@ function getVenueActionIconName(iconType?: 'edit' | 'remove' | React.ComponentPr
   }
 
   return iconType;
+}
+
+function buildEmptyTeamContactDraft(): TeamContactDraft {
+  return {
+    contactEmail: '',
+    contactPhone: '',
+    displayName: '',
+    id: null,
+    personId: null,
+    selectedAgeCategory: null,
+    selectedGenderCategory: null,
+    selectedModality: null,
+    teamSquadIds: [],
+    userId: null,
+  };
+}
+
+function buildTeamContactDraftFromContact(contact: TeamContact, squads: TeamSquad[]): TeamContactDraft {
+  const contactSquadIds = new Set(contact.squads.map((squad) => squad.id));
+  const activeContactSquads = squads.filter((squad) => squad.status === 'ACTIVE' && contactSquadIds.has(squad.id));
+
+  return {
+    contactEmail: contact.contactEmail ?? '',
+    contactPhone: formatContactPhone(contact.contactPhone),
+    displayName: contact.displayName,
+    id: contact.id,
+    personId: contact.personId,
+    selectedAgeCategory: null,
+    selectedGenderCategory: null,
+    selectedModality: null,
+    teamSquadIds: activeContactSquads.length ? activeContactSquads.map((squad) => squad.id) : contact.squads.map((squad) => squad.id),
+    userId: contact.userId,
+  };
+}
+
+function buildTeamContactDraftContextLabels(draft: TeamContactDraft, squads: TeamSquad[]) {
+  return buildTeamContactContextLabels(
+    squads.filter((squad) => draft.teamSquadIds.includes(squad.id)),
+    squads,
+  );
+}
+
+function buildTeamContactContextLabels(contactSquads: TeamContactSquadLike[], allSquads: TeamContactSquadLike[]) {
+  const activeAllSquads = allSquads.filter((squad) => !('status' in squad) || squad.status === 'ACTIVE');
+
+  if (!contactSquads.length) {
+    return ['Nenhum contexto'];
+  }
+
+  if (contactSquads.length === activeAllSquads.length) {
+    return ['Todos os contextos'];
+  }
+
+  const labels: string[] = [];
+
+  for (const modality of uniqueValues(contactSquads.map((squad) => squad.modality))) {
+    const modalityContactSquads = contactSquads.filter((squad) => squad.modality === modality);
+    const modalityAllSquads = activeAllSquads.filter((squad) => squad.modality === modality);
+
+    if (sameSquadSet(modalityContactSquads, modalityAllSquads)) {
+      labels.push(getModalityLabel(modality));
+      continue;
+    }
+
+    for (const ageCategory of uniqueValues(modalityContactSquads.map((squad) => squad.age_category))) {
+      const ageContactSquads = modalityContactSquads.filter((squad) => squad.age_category === ageCategory);
+      const ageAllSquads = modalityAllSquads.filter((squad) => squad.age_category === ageCategory);
+
+      if (sameSquadSet(ageContactSquads, ageAllSquads)) {
+        labels.push(`${getModalityLabel(modality)} · ${getAgeCategoryLabel(ageCategory)}`);
+        continue;
+      }
+
+      for (const squad of ageContactSquads) {
+        labels.push(`${getModalityLabel(modality)} · ${getAgeCategoryLabel(squad.age_category)} · ${getGenderCategoryLabel(squad.gender_category)}`);
+      }
+    }
+  }
+
+  return labels;
+}
+
+function getTeamContactSquadLabel(squad: TeamSquad) {
+  return squad.name || [
+    getAgeCategoryLabel(squad.age_category),
+    squad.gender_category === 'NOT_APPLICABLE' ? null : getGenderCategoryLabel(squad.gender_category),
+  ].filter(Boolean).join(' ');
+}
+
+type TeamContactSquadLike = Pick<TeamSquad, 'age_category' | 'gender_category' | 'id' | 'modality'> & Partial<Pick<TeamSquad, 'status'>>;
+
+function sameSquadSet(left: TeamContactSquadLike[], right: TeamContactSquadLike[]) {
+  if (left.length !== right.length) {
+    return false;
+  }
+
+  const rightIds = new Set(right.map((squad) => squad.id));
+  return left.every((squad) => rightIds.has(squad.id));
 }
 
 function ColorPreview({
@@ -2310,43 +3249,21 @@ function normalizeTeamModalities(modalities: Array<SportModality | string | null
 }
 
 function buildThemeEditorDraft(theme: TeamExperienceTheme): ThemeEditorDraft {
-  return {
-    accentOnPrimary: theme.accentOnPrimary,
-    accentPrimary: theme.accentPrimary,
-    borderDefault: theme.borderDefault,
-    surfaceBase: theme.surfaceBase,
-    surfaceCard: theme.surfaceCard,
-    textMuted: theme.textMuted,
-    textPrimary: theme.textPrimary,
-  };
+  return buildSharedThemeEditorDraft(theme);
 }
 
 function buildThemeOverrides(draft: ThemeEditorDraft, baseTheme: TeamExperienceTheme): TeamExperienceThemeOverrides | null {
-  const overrides: TeamExperienceThemeOverrides = {};
+  return buildSharedThemeOverrides(draft, baseTheme);
+}
 
-  if (normalizeHexColor(draft.accentOnPrimary) !== normalizeHexColor(baseTheme.accentOnPrimary)) {
-    overrides.accentOnPrimary = draft.accentOnPrimary;
-  }
-  if (normalizeHexColor(draft.accentPrimary) !== normalizeHexColor(baseTheme.accentPrimary)) {
-    overrides.accentPrimary = draft.accentPrimary;
-  }
-  if (normalizeHexColor(draft.borderDefault) !== normalizeHexColor(baseTheme.borderDefault)) {
-    overrides.borderDefault = draft.borderDefault;
-  }
-  if (normalizeHexColor(draft.surfaceBase) !== normalizeHexColor(baseTheme.surfaceBase)) {
-    overrides.surfaceBase = draft.surfaceBase;
-  }
-  if (normalizeHexColor(draft.surfaceCard) !== normalizeHexColor(baseTheme.surfaceCard)) {
-    overrides.surfaceCard = draft.surfaceCard;
-  }
-  if (normalizeHexColor(draft.textMuted) !== normalizeHexColor(baseTheme.textMuted)) {
-    overrides.textMuted = draft.textMuted;
-  }
-  if (normalizeHexColor(draft.textPrimary) !== normalizeHexColor(baseTheme.textPrimary)) {
-    overrides.textPrimary = draft.textPrimary;
-  }
-
-  return Object.keys(overrides).length ? overrides : null;
+function isThemeEditorDraft(value: unknown): value is ThemeEditorDraft {
+  return Boolean(
+    value
+      && typeof value === 'object'
+      && 'surfaceBase' in value
+      && 'surfaceCard' in value
+      && 'accentPrimary' in value,
+  );
 }
 
 function createDisplayNameSuggestion(name: string) {
@@ -2428,6 +3345,29 @@ function getConfiguredAgeCategories(config?: ModalitySquadConfig): TeamSquadAgeC
   return SQUAD_AGE_OPTIONS
     .map((option) => option.value)
     .filter((ageCategory) => (config.categories[ageCategory] ?? []).length > 0);
+}
+
+function getConfiguredCategoryGenderSummaries(config?: ModalitySquadConfig): Array<{
+  ageCategory: TeamSquadAgeCategory;
+  genderCategory: TeamSquadGenderCategory;
+  label: string;
+}> {
+  if (!config) {
+    return [];
+  }
+
+  return getConfiguredAgeCategories(config).flatMap((ageCategory) => {
+    const selectedGenders = new Set(config.categories[ageCategory] ?? []);
+
+    return MODALITY_CATEGORY_GENDER_OPTIONS
+      .map((option) => option.value)
+      .filter((genderCategory) => selectedGenders.has(genderCategory))
+      .map((genderCategory) => ({
+        ageCategory,
+        genderCategory,
+        label: `${getAgeCategoryLabel(ageCategory)} ${getGenderCategoryLabel(genderCategory)}`,
+      }));
+  });
 }
 
 function getConfiguredGenderCategories(config?: ModalitySquadConfig): TeamSquadGenderCategory[] {

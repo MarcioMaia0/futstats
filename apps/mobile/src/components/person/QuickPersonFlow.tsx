@@ -1,13 +1,14 @@
 ﻿import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, Text, TextInput, View } from 'react-native';
+import { Image, Modal, Pressable, Text, TextInput, View } from 'react-native';
 
 import {
   getModalityLabel,
   getModalityPositionOptions,
   type ModalityPositionCode,
 } from '../../config/modalityPositions';
+import { DOMINANT_FOOT_OPTIONS, type PlayerDominantFoot } from '../../config/dominantFoot';
 import { isBinaryPersonGender, PERSON_GENDER_OPTIONS, type PersonGender } from '../../config/personGender';
 import { createTemporaryImageUpload } from '../../features/media/services/temporaryUploadService';
 import type { ModalityFrameCounts, SportModality, TeamSquad } from '../../features/teams/services/teamService';
@@ -19,14 +20,32 @@ import { ImagePreviewCard } from '../media/ImagePreviewCard';
 import { StepNavigationContainer } from '../navigation/StepNavigationContainer';
 
 export type QuickPersonMode = 'match' | 'roster';
+export type QuickPersonFlowContext = 'preMatch' | 'roster';
+export type QuickPersonCandidateSource = 'APP_PERSON' | 'APP_PLAYER' | 'TEAM_GUEST_HISTORY' | 'TEAM_ROSTER';
 
-export type QuickPersonDominantFoot = 'RIGHT' | 'LEFT' | 'BOTH' | null;
+export type QuickPersonDominantFoot = PlayerDominantFoot | null;
 export type QuickPersonDefaultFrameType = 'UNASSIGNED' | 'FIRST_FRAME' | 'SECOND_FRAME';
 
 export type QuickPersonSportContext = {
   frameType: QuickPersonDefaultFrameType;
   positionCodes: ModalityPositionCode[];
   squadIds: string[];
+};
+
+export type QuickPersonSearchCandidate = {
+  avatarUrl: string | null;
+  defaultShirtNumber?: number | null;
+  displayName: string;
+  fullName: string | null;
+  gender?: PersonGender | null;
+  id: string;
+  nickname: string | null;
+  personId?: string | null;
+  playerId?: string | null;
+  source: QuickPersonCandidateSource;
+  teamMemberId?: string | null;
+  teamPlayerId?: string | null;
+  username?: string | null;
 };
 
 export type QuickPersonDraft = {
@@ -40,9 +59,16 @@ export type QuickPersonDraft = {
   fullName: string;
   gender: PersonGender | null;
   isGuestForCurrentMatch: boolean;
+  isGuestPlayer: boolean;
+  isNewPerson: boolean;
   modality: SportModality | null;
   nickname: string;
   positionCodes: ModalityPositionCode[];
+  selectedCandidateSource: QuickPersonCandidateSource | null;
+  selectedPersonId: string | null;
+  selectedPlayerId: string | null;
+  selectedTeamMemberId: string | null;
+  selectedTeamPlayerId: string | null;
   shirtNumber: string;
   sportContexts: Partial<Record<SportModality, QuickPersonSportContext>>;
 };
@@ -58,9 +84,16 @@ export const INITIAL_QUICK_PERSON_DRAFT: QuickPersonDraft = {
   fullName: '',
   gender: null,
   isGuestForCurrentMatch: false,
+  isGuestPlayer: false,
+  isNewPerson: true,
   modality: null,
   nickname: '',
   positionCodes: [],
+  selectedCandidateSource: null,
+  selectedPersonId: null,
+  selectedPlayerId: null,
+  selectedTeamMemberId: null,
+  selectedTeamPlayerId: null,
   shirtNumber: '',
   sportContexts: {},
 };
@@ -71,17 +104,16 @@ type QuickPersonFlowProps = {
   availablePlayerSquads?: TeamSquad[];
   canAssignLeadershipRoles?: boolean;
   initialDraft?: QuickPersonDraft;
+  isSubmitting?: boolean;
+  flowContext?: QuickPersonFlowContext;
   mode: QuickPersonMode;
   onCancel: () => void;
-  onSubmit: (draft: QuickPersonDraft) => void;
+  onSearchCandidates?: (query: string) => Promise<QuickPersonSearchCandidate[]>;
+  onSubmit: (draft: QuickPersonDraft) => void | Promise<void>;
+  searchCandidates?: QuickPersonSearchCandidate[];
   theme: TeamExperienceTheme;
+  unavailableShirtNumbers?: Array<number | string>;
 };
-
-const DOMINANT_FOOT_OPTIONS: Array<{ label: string; value: QuickPersonDominantFoot }> = [
-  { label: 'Destro', value: 'RIGHT' },
-  { label: 'Canhoto', value: 'LEFT' },
-  { label: 'Ambidestro', value: 'BOTH' },
-];
 
 export function buildRosterRolesFromQuickPersonDraft(draft: QuickPersonDraft): TeamRosterRole[] {
   const nextRoles: TeamRosterRole[] = [];
@@ -110,12 +142,18 @@ export function QuickPersonFlow({
   availableModalities = ['FUTSAL'] as SportModality[],
   availablePlayerSquads = [],
   canAssignLeadershipRoles = false,
+  flowContext = 'roster',
   initialDraft = INITIAL_QUICK_PERSON_DRAFT,
+  isSubmitting = false,
   mode,
   onCancel,
+  onSearchCandidates,
   onSubmit,
+  searchCandidates = [],
   theme,
+  unavailableShirtNumbers = [],
 }: QuickPersonFlowProps) {
+  const isPreMatchFlow = flowContext === 'preMatch';
   const sanitizedModalities = useMemo(() => {
     const uniqueValues = Array.from(new Set(availableModalities));
     return uniqueValues.length ? uniqueValues : (['FUTSAL'] as SportModality[]);
@@ -136,6 +174,63 @@ export function QuickPersonFlow({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isAvatarUploading, setIsAvatarUploading] = useState(false);
   const [isPlayerGenderRequiredModalOpen, setIsPlayerGenderRequiredModalOpen] = useState(false);
+  const [remoteSearchCandidates, setRemoteSearchCandidates] = useState<QuickPersonSearchCandidate[]>([]);
+  const [isRemoteSearchLoading, setIsRemoteSearchLoading] = useState(false);
+  const unavailableShirtNumberSet = useMemo(
+    () => new Set(unavailableShirtNumbers.map(normalizeShirtNumber).filter(Boolean)),
+    [unavailableShirtNumbers],
+  );
+  const searchQuery = useMemo(
+    () => `${draft.fullName} ${draft.nickname}`.trim(),
+    [draft.fullName, draft.nickname],
+  );
+  const effectiveSearchCandidates = onSearchCandidates ? remoteSearchCandidates : searchCandidates;
+  const filteredSearchCandidates = useMemo(
+    () => onSearchCandidates ? effectiveSearchCandidates : filterQuickPersonCandidates(effectiveSearchCandidates, searchQuery),
+    [effectiveSearchCandidates, onSearchCandidates, searchQuery],
+  );
+
+  useEffect(() => {
+    if (!onSearchCandidates) {
+      setRemoteSearchCandidates([]);
+      setIsRemoteSearchLoading(false);
+      return;
+    }
+
+    if (searchQuery.length < 2) {
+      setRemoteSearchCandidates([]);
+      setIsRemoteSearchLoading(false);
+      return;
+    }
+
+    let isActive = true;
+    setIsRemoteSearchLoading(true);
+
+    const timeoutId = setTimeout(() => {
+      onSearchCandidates(searchQuery)
+        .then((candidates) => {
+          if (isActive) {
+            setRemoteSearchCandidates(candidates);
+          }
+        })
+        .catch((error) => {
+          console.warn('Could not search quick person candidates.', error);
+          if (isActive) {
+            setRemoteSearchCandidates([]);
+          }
+        })
+        .finally(() => {
+          if (isActive) {
+            setIsRemoteSearchLoading(false);
+          }
+        });
+    }, 250);
+
+    return () => {
+      isActive = false;
+      clearTimeout(timeoutId);
+    };
+  }, [onSearchCandidates, searchQuery]);
 
   const availableModalitiesForGender = useMemo(() => {
     if (!isBinaryPersonGender(draft.gender)) {
@@ -215,7 +310,28 @@ export function QuickPersonFlow({
   }
 
   function updateDraft<K extends keyof QuickPersonDraft>(key: K, value: QuickPersonDraft[K]) {
-    setDraft((current) => ({ ...current, [key]: value }));
+    setDraft((current) => ({
+      ...clearSelectedCandidate(current),
+      [key]: value,
+    }));
+  }
+
+  function applySearchCandidate(candidate: QuickPersonSearchCandidate) {
+    setDraft((current) => ({
+      ...current,
+      avatarUrl: candidate.avatarUrl,
+      fullName: candidate.fullName ?? candidate.displayName,
+      gender: candidate.gender ?? current.gender,
+      isNewPerson: false,
+      nickname: candidate.nickname ?? candidate.displayName,
+      selectedCandidateSource: candidate.source,
+      selectedPersonId: candidate.personId ?? null,
+      selectedPlayerId: candidate.playerId ?? null,
+      selectedTeamMemberId: candidate.teamMemberId ?? null,
+      selectedTeamPlayerId: candidate.teamPlayerId ?? null,
+      shirtNumber: candidate.defaultShirtNumber ? String(candidate.defaultShirtNumber) : current.shirtNumber,
+    }));
+    setErrorMessage(null);
   }
 
   function validateStep(stepIndex: number) {
@@ -225,6 +341,14 @@ export function QuickPersonFlow({
 
     if (stepIndex === 2 && mode === 'match' && draft.addAsPlayer && !draft.shirtNumber.trim()) {
       return 'Informe o número da camisa para usar esse cadastro na beira da quadra.';
+    }
+
+    if (stepIndex === 2 && draft.addAsPlayer) {
+      const shirtNumber = normalizeShirtNumber(draft.shirtNumber);
+
+      if (shirtNumber && unavailableShirtNumberSet.has(shirtNumber)) {
+        return `A camisa ${shirtNumber} já está em uso nesta partida.`;
+      }
     }
 
     if (stepIndex === 2 && draft.addAsPlayer && !isBinaryPersonGender(draft.gender)) {
@@ -257,7 +381,11 @@ export function QuickPersonFlow({
     setCurrentStep((value) => Math.max(value - 1, 0));
   }
 
-  function handleSubmit() {
+  async function handleSubmit() {
+    if (isSubmitting) {
+      return;
+    }
+
     const stepError = validateStep(currentStep);
 
     if (stepError) {
@@ -266,11 +394,11 @@ export function QuickPersonFlow({
     }
 
     setErrorMessage(null);
-    onSubmit(draft);
+    await onSubmit(draft);
   }
 
   function handleTogglePlayer(value: boolean) {
-    if (value && !isBinaryPersonGender(draft.gender)) {
+    if (value && !isPreMatchFlow && !isBinaryPersonGender(draft.gender)) {
       setIsPlayerGenderRequiredModalOpen(true);
       return;
     }
@@ -282,6 +410,7 @@ export function QuickPersonFlow({
           addAsPlayer: false,
           dominantFoot: null,
           isGuestForCurrentMatch: false,
+          isGuestPlayer: false,
           modality: null,
           positionCodes: [],
           shirtNumber: '',
@@ -325,13 +454,14 @@ export function QuickPersonFlow({
     }));
   }
 
-  function handleToggleGuest(value: boolean) {
+  function handleToggleGuestPlayer(value: boolean) {
     setDraft((current) => ({
       ...current,
       addAsCommittee: value ? false : current.addAsCommittee,
       addAsDirector: value ? false : current.addAsDirector,
       addAsPresident: value ? false : current.addAsPresident,
-      isGuestForCurrentMatch: value,
+      isGuestForCurrentMatch: isPreMatchFlow ? true : current.isGuestForCurrentMatch,
+      isGuestPlayer: value,
     }));
   }
 
@@ -556,24 +686,48 @@ export function QuickPersonFlow({
                   hookId="quick-person-flow-field-nickname"
                   label="Apelido"
                   onChangeText={(value) => updateDraft('nickname', value)}
-                  placeholder="Ex.: Dudu"
+                  placeholder={isPreMatchFlow ? 'Nome, apelido ou @username' : 'Ex.: Dudu'}
                   theme={theme}
                   value={draft.nickname}
                 />
 
-                <OptionSelectField
-                  label="Gênero"
-                  modalTitle="Gênero da pessoa"
-                  onChange={(value) => updateDraft('gender', value[0] ?? null)}
-                  options={PERSON_GENDER_OPTIONS}
-                  placeholder="Selecionar gênero"
-                  searchPlaceholder="Buscar gênero"
-                  searchEnabled={false}
-                  selectionMode="single"
-                  theme={theme}
-                  value={draft.gender ? [draft.gender] : []}
-                  {...hookProps('quick-person-flow-select-person-gender')}
-                />
+                {isPreMatchFlow && searchQuery.length >= 2 ? (
+                  <QuickPersonCandidateResults
+                    candidates={filteredSearchCandidates}
+                    isLoading={isRemoteSearchLoading}
+                    onSelectCandidate={applySearchCandidate}
+                    selectedCandidateId={resolveSelectedCandidateId(draft)}
+                    theme={theme}
+                  />
+                ) : null}
+
+                {isPreMatchFlow ? (
+                  <WizardToggleRow
+                    description="Use quando a pessoa sera usada apenas neste jogo."
+                    hookId="quick-person-flow-toggle-guest-player"
+                    label="Avulso"
+                    onValueChange={handleToggleGuestPlayer}
+                    theme={theme}
+                    value={draft.isGuestPlayer}
+                  />
+                ) : null}
+
+                {!isPreMatchFlow ? (
+                  <OptionSelectField
+                    label="Gênero"
+                    mode="edit"
+                    modalTitle="Gênero da pessoa"
+                    onChange={(value) => updateDraft('gender', value[0] ?? null)}
+                    options={PERSON_GENDER_OPTIONS}
+                    placeholder="Selecionar gênero"
+                    searchPlaceholder="Buscar gênero"
+                    searchEnabled={false}
+                    selectionMode="single"
+                    theme={theme}
+                    value={draft.gender ? [draft.gender] : []}
+                    {...hookProps('quick-person-flow-select-person-gender')}
+                  />
+                ) : null}
               </View>
             ) : null}
 
@@ -617,17 +771,6 @@ export function QuickPersonFlow({
 
             {currentStep === 2 ? (
               <View className="gap-3" {...hookProps('quick-person-flow-container-step-sports')}>
-                {mode === 'match' ? (
-                  <WizardToggleRow
-                    description="Use quando esse cadastro já precisa entrar na partida atual."
-                    hookId="quick-person-flow-toggle-guest-match"
-                    label="Usar na partida atual"
-                    onValueChange={handleToggleGuest}
-                    theme={theme}
-                    value={draft.isGuestForCurrentMatch}
-                  />
-                ) : null}
-
                 {draft.addAsPlayer ? (
                   <>
                     <View className="flex-row gap-3" {...hookProps('quick-person-flow-container-sports-row')}>
@@ -644,114 +787,117 @@ export function QuickPersonFlow({
                       </View>
                     </View>
 
-                    <View className="gap-2" {...hookProps('quick-person-flow-container-modality')}>
-                      <Text className="text-lg font-bold leading-5" style={{ color: theme.accentPrimary }}>
-                        Modalidade
-                      </Text>
-
-                      {availableModalitiesForGender.length ? (
-                        <View className="flex-row flex-wrap items-start gap-2 w-full max-w-xl" {...hookProps('quick-person-flow-container-modality-options')}>
-                          {availableModalitiesForGender.map((modality) => {
-                            const isSelected = Boolean(draft.sportContexts[modality]);
-                            const isActive = activeSportModality === modality;
-                            const sportContext = draft.sportContexts[modality];
-                            const frameCount = availableModalityFrameCounts[modality] ?? 1;
-
-                            return (
-                              <View
-                                key={modality}
-                                className="min-w-[100px] flex-1 gap-1"
-                                {...hookProps(`quick-person-flow-container-modality-${modality.toLowerCase()}`)}
-                              >
-                                <Pressable
-                                  accessibilityRole="button"
-                                  className="min-h-[42px] w-full flex-row items-center justify-center gap-2 rounded-lg border px-4 py-2"
-                                  onPress={() => handleSelectSportModality(modality)}
-                                  style={{
-                                    backgroundColor: isSelected ? `${theme.accentPrimary}22` : theme.surfaceBase,
-                                    borderColor: isActive || isSelected ? theme.accentPrimary : theme.borderDefault,
-                                  }}
-                                  {...hookProps(`quick-person-flow-button-modality-${modality.toLowerCase()}`)}
-                                >
-                                  <Text className="text-lg text-center" style={{ color: isSelected ? theme.accentPrimary : theme.textPrimary }}>
-                                    {getModalityLabel(modality)}
-                                  </Text>
-                                  {isSelected ? (
-                                    <Ionicons
-                                      color={theme.accentPrimary}
-                                      name="checkmark-circle"
-                                      size={16}
-                                      {...hookProps(`quick-person-flow-icon-modality-${modality.toLowerCase()}-configured`)}
-                                    />
-                                  ) : null}
-                                </Pressable>
-
-                                {isActive && frameCount > 1 ? (
-                                  <View className="gap-1" {...hookProps(`quick-person-flow-container-modality-${modality.toLowerCase()}-frame-count`)}>
-                                    <View className="flex-row" {...hookProps(`quick-person-flow-container-modality-${modality.toLowerCase()}-frame-options`)}>
-                                      {([
-                                        { frameType: 'FIRST_FRAME' as const, label: '1' },
-                                        { frameType: 'SECOND_FRAME' as const, label: '2' },
-                                      ]).map((option) => {
-                                        const isFrameSelected = sportContext?.frameType === option.frameType;
-                                        const frameCountShapeClass =
-                                          option.frameType === 'FIRST_FRAME'
-                                            ? 'rounded-tl-lg rounded-bl-lg'
-                                            : 'rounded-tr-lg rounded-br-lg';
-
-                                        return (
-                                          <Pressable
-                                            key={option.frameType}
-                                            accessibilityRole="button"
-                                            className={`${frameCountShapeClass} min-h-[28px] flex-1 items-center justify-center border px-3 py-1`}
-                                            onPress={() => handleSelectSportContextFrameType(modality, option.frameType)}
-                                            style={{
-                                              backgroundColor: isFrameSelected ? `${theme.accentPrimary}22` : theme.surfaceBase,
-                                              borderColor: isFrameSelected ? theme.accentPrimary : theme.borderDefault,
-                                            }}
-                                            {...hookProps(`quick-person-flow-button-modality-${modality.toLowerCase()}-${option.frameType.toLowerCase()}`)}
-                                          >
-                                            <Text
-                                              className="text-lg font-bold leading-5"
-                                              style={{ color: isFrameSelected ? theme.accentPrimary : theme.textPrimary }}
-                                            >
-                                              {option.label}
-                                            </Text>
-                                          </Pressable>
-                                        );
-                                      })}
-                                    </View>
-
-                                    <Text
-                                      className="text-center text-sm font-bold leading-4"
-                                      style={{ color: theme.textMuted }}
-                                      {...hookProps(`quick-person-flow-text-modality-${modality.toLowerCase()}-frame-label`)}
-                                    >
-                                      Quadro
-                                    </Text>
-                                  </View>
-                                ) : null}
-                              </View>
-                            );
-                          })}
-                        </View>
-                      ) : (
-                        <Text className="text-lg leading-6" style={{ color: theme.textMuted }} {...hookProps('quick-person-flow-text-no-compatible-modalities')}>
-                          Não há modalidades compatíveis com o gênero informado.
+                    {!isPreMatchFlow ? (
+                      <View className="gap-2" {...hookProps('quick-person-flow-container-modality')}>
+                        <Text className="text-lg font-bold leading-5" style={{ color: theme.accentPrimary }}>
+                          Modalidade
                         </Text>
-                      )}
 
-                      {availableModalitiesForGender.includes(activeSportModality) ? (
-                        <SportContextPanel
-                          activeModality={activeSportModality}
-                          isConfigured={Boolean(draft.sportContexts[activeSportModality])}
-                          onClearSportContext={handleClearSportContext}
-                          onChangePositions={handleChangeSportContextPositions}
-                          sportContext={draft.sportContexts[activeSportModality]}
-                          theme={theme}
-                        />
-                      ) : null}
-                    </View>
+                        {availableModalitiesForGender.length ? (
+                          <View className="flex-row flex-wrap items-start gap-2 w-full max-w-xl" {...hookProps('quick-person-flow-container-modality-options')}>
+                            {availableModalitiesForGender.map((modality) => {
+                              const isSelected = Boolean(draft.sportContexts[modality]);
+                              const isActive = activeSportModality === modality;
+                              const sportContext = draft.sportContexts[modality];
+                              const frameCount = availableModalityFrameCounts[modality] ?? 1;
+
+                              return (
+                                <View
+                                  key={modality}
+                                  className="min-w-[100px] flex-1 gap-1"
+                                  {...hookProps(`quick-person-flow-container-modality-${modality.toLowerCase()}`)}
+                                >
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    className="min-h-[42px] w-full flex-row items-center justify-center gap-2 rounded-lg border px-4 py-2"
+                                    onPress={() => handleSelectSportModality(modality)}
+                                    style={{
+                                      backgroundColor: isSelected ? `${theme.accentPrimary}22` : theme.surfaceBase,
+                                      borderColor: isActive || isSelected ? theme.accentPrimary : theme.borderDefault,
+                                    }}
+                                    {...hookProps(`quick-person-flow-button-modality-${modality.toLowerCase()}`)}
+                                  >
+                                    <Text className="text-lg text-center" style={{ color: isSelected ? theme.accentPrimary : theme.textPrimary }}>
+                                      {getModalityLabel(modality)}
+                                    </Text>
+                                    {isSelected ? (
+                                      <Ionicons
+                                        color={theme.accentPrimary}
+                                        name="checkmark-circle"
+                                        size={16}
+                                        {...hookProps(`quick-person-flow-icon-modality-${modality.toLowerCase()}-configured`)}
+                                      />
+                                    ) : null}
+                                  </Pressable>
+
+                                  {isActive && frameCount > 1 ? (
+                                    <View className="gap-1" {...hookProps(`quick-person-flow-container-modality-${modality.toLowerCase()}-frame-count`)}>
+                                      <View className="flex-row" {...hookProps(`quick-person-flow-container-modality-${modality.toLowerCase()}-frame-options`)}>
+                                        {([
+                                          { frameType: 'FIRST_FRAME' as const, label: '1' },
+                                          { frameType: 'SECOND_FRAME' as const, label: '2' },
+                                        ]).map((option) => {
+                                          const isFrameSelected = sportContext?.frameType === option.frameType;
+                                          const frameCountShapeClass =
+                                            option.frameType === 'FIRST_FRAME'
+                                              ? 'rounded-tl-lg rounded-bl-lg'
+                                              : 'rounded-tr-lg rounded-br-lg';
+
+                                          return (
+                                            <Pressable
+                                              key={option.frameType}
+                                              accessibilityRole="button"
+                                              className={`${frameCountShapeClass} min-h-[28px] flex-1 items-center justify-center border px-3 py-1`}
+                                              onPress={() => handleSelectSportContextFrameType(modality, option.frameType)}
+                                              style={{
+                                                backgroundColor: isFrameSelected ? `${theme.accentPrimary}22` : theme.surfaceBase,
+                                                borderColor: isFrameSelected ? theme.accentPrimary : theme.borderDefault,
+                                              }}
+                                              {...hookProps(`quick-person-flow-button-modality-${modality.toLowerCase()}-${option.frameType.toLowerCase()}`)}
+                                            >
+                                              <Text
+                                                className="text-lg font-bold leading-5"
+                                                style={{ color: isFrameSelected ? theme.accentPrimary : theme.textPrimary }}
+                                              >
+                                                {option.label}
+                                              </Text>
+                                            </Pressable>
+                                          );
+                                        })}
+                                      </View>
+
+                                      <Text
+                                        className="text-center text-sm font-bold leading-4"
+                                        style={{ color: theme.textMuted }}
+                                        {...hookProps(`quick-person-flow-text-modality-${modality.toLowerCase()}-frame-label`)}
+                                      >
+                                        Quadro
+                                      </Text>
+                                    </View>
+                                  ) : null}
+                                </View>
+                              );
+                            })}
+                          </View>
+                        ) : (
+                          <Text className="text-lg leading-6" style={{ color: theme.textMuted }} {...hookProps('quick-person-flow-text-no-compatible-modalities')}>
+                            Não há modalidades compatíveis com o gênero informado.
+                          </Text>
+                        )}
+                      </View>
+                    ) : null}
+
+                    {availableModalitiesForGender.includes(activeSportModality) ? (
+                      <SportContextPanel
+                        activeModality={activeSportModality}
+                        isConfigured={Boolean(draft.sportContexts[activeSportModality])}
+                        onClearSportContext={handleClearSportContext}
+                        onChangePositions={handleChangeSportContextPositions}
+                        showClearAction={!isPreMatchFlow}
+                        sportContext={draft.sportContexts[activeSportModality]}
+                        theme={theme}
+                      />
+                    ) : null}
 
                     <View className="gap-2" {...hookProps('quick-person-flow-container-dominant-foot')}>
                       <Text className="text-lg font-bold" style={{ color: theme.accentPrimary }}>
@@ -808,12 +954,13 @@ export function QuickPersonFlow({
             <Pressable
               accessibilityRole="button"
               className="min-h-[52px] flex-1 items-center justify-center rounded-lg px-4"
+              disabled={isSubmitting}
               onPress={currentStep === totalSteps - 1 ? handleSubmit : handleNextStep}
-              style={{ backgroundColor: theme.accentPrimary }}
+              style={{ backgroundColor: theme.accentPrimary, opacity: isSubmitting ? 0.7 : 1 }}
               {...hookProps('quick-person-flow-button-next')}
             >
               <Text className="text-xl font-bold leading-6" style={{ color: theme.accentOnPrimary }}>
-                {currentStep === totalSteps - 1 ? 'Salvar' : 'Continuar'}
+                {currentStep === totalSteps - 1 ? (isSubmitting ? 'Salvando...' : 'Salvar') : 'Continuar'}
               </Text>
             </Pressable>
           </View>
@@ -975,6 +1122,83 @@ function getPositionSelectOptions(modality: SportModality): Array<OptionSelectIt
   }));
 }
 
+function normalizeShirtNumber(value: number | string | null | undefined) {
+  const normalizedValue = String(value ?? '').replace(/\D/g, '');
+
+  if (!normalizedValue) {
+    return '';
+  }
+
+  return String(Number(normalizedValue));
+}
+
+function clearSelectedCandidate(draft: QuickPersonDraft): QuickPersonDraft {
+  if (draft.isNewPerson) {
+    return draft;
+  }
+
+  return {
+    ...draft,
+    avatarUrl: null,
+    isNewPerson: true,
+    selectedCandidateSource: null,
+    selectedPersonId: null,
+    selectedPlayerId: null,
+    selectedTeamMemberId: null,
+    selectedTeamPlayerId: null,
+  };
+}
+
+function filterQuickPersonCandidates(candidates: QuickPersonSearchCandidate[], query: string) {
+  const normalizedQuery = normalizeSearchText(query);
+
+  if (normalizedQuery.length < 2) {
+    return [];
+  }
+
+  return candidates
+    .filter((candidate) => {
+      const searchableText = normalizeSearchText([
+        candidate.displayName,
+        candidate.fullName,
+        candidate.nickname,
+        candidate.username,
+      ].filter(Boolean).join(' '));
+
+      return searchableText.includes(normalizedQuery);
+    })
+    .slice(0, 6);
+}
+
+function normalizeSearchText(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/^@/, '')
+    .trim()
+    .toLowerCase();
+}
+
+function resolveSelectedCandidateId(draft: QuickPersonDraft) {
+  return draft.selectedTeamMemberId ?? draft.selectedTeamPlayerId ?? draft.selectedPlayerId ?? draft.selectedPersonId;
+}
+
+function getCandidateSourceLabel(source: QuickPersonCandidateSource) {
+  if (source === 'TEAM_ROSTER') {
+    return 'Elenco do time';
+  }
+
+  if (source === 'TEAM_GUEST_HISTORY') {
+    return 'Avulso usado antes';
+  }
+
+  if (source === 'APP_PLAYER') {
+    return 'Atleta do app';
+  }
+
+  return 'Usuário do app';
+}
+
 function quickHookProps(id: string) {
   return {
     nativeID: id,
@@ -982,11 +1206,97 @@ function quickHookProps(id: string) {
   };
 }
 
+function QuickPersonCandidateResults({
+  candidates,
+  isLoading = false,
+  onSelectCandidate,
+  selectedCandidateId,
+  theme,
+}: {
+  candidates: QuickPersonSearchCandidate[];
+  isLoading?: boolean;
+  onSelectCandidate: (candidate: QuickPersonSearchCandidate) => void;
+  selectedCandidateId: string | null;
+  theme: TeamExperienceTheme;
+}) {
+  return (
+    <View className="gap-2" {...quickHookProps('quick-person-flow-container-search-results')}>
+      <Text className="text-lg font-bold leading-5" style={{ color: theme.accentPrimary }}>
+        Resultados
+      </Text>
+
+      {isLoading ? (
+        <View className="rounded-lg border px-3 py-3" style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault }}>
+          <Text className="text-base leading-5" style={{ color: theme.textMuted }}>
+            Buscando cadastros...
+          </Text>
+        </View>
+      ) : candidates.length ? (
+        <View className="gap-2">
+          {candidates.map((candidate) => {
+            const candidateId = candidate.teamMemberId ?? candidate.teamPlayerId ?? candidate.playerId ?? candidate.personId ?? candidate.id;
+            const isSelected = selectedCandidateId === candidateId;
+
+            return (
+              <Pressable
+                accessibilityRole="button"
+                className="min-h-[62px] flex-row items-center gap-3 rounded-lg border px-3 py-2"
+                key={`${candidate.source}-${candidate.id}`}
+                onPress={() => onSelectCandidate(candidate)}
+                style={{
+                  backgroundColor: isSelected ? `${theme.accentPrimary}20` : theme.surfaceBase,
+                  borderColor: isSelected ? theme.accentPrimary : theme.borderDefault,
+                }}
+                {...quickHookProps(`quick-person-flow-search-result-${candidate.source.toLowerCase()}-${candidate.id}`)}
+              >
+                <View
+                  className="h-10 w-10 items-center justify-center overflow-hidden rounded-full border"
+                  style={{ backgroundColor: theme.surfaceCard, borderColor: theme.accentPrimary }}
+                >
+                  {candidate.avatarUrl ? (
+                    <Image
+                      className="h-full w-full"
+                      resizeMode="cover"
+                      source={{ uri: candidate.avatarUrl }}
+                      {...quickHookProps(`quick-person-flow-search-result-${candidate.id}-avatar`)}
+                    />
+                  ) : (
+                    <Ionicons color={theme.accentPrimary} name="person-outline" size={22} />
+                  )}
+                </View>
+
+                <View className="min-w-0 flex-1">
+                  <Text className="text-lg font-bold leading-5" numberOfLines={1} style={{ color: theme.textPrimary }}>
+                    {candidate.nickname ?? candidate.displayName}
+                  </Text>
+                  <Text className="text-base leading-5" numberOfLines={1} style={{ color: theme.textMuted }}>
+                    {getCandidateSourceLabel(candidate.source)}
+                    {candidate.defaultShirtNumber ? ` · Camisa ${candidate.defaultShirtNumber}` : ''}
+                  </Text>
+                </View>
+
+                {isSelected ? <Ionicons color={theme.accentPrimary} name="checkmark-circle" size={22} /> : null}
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : (
+        <View className="rounded-lg border px-3 py-3" style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault }}>
+          <Text className="text-base leading-5" style={{ color: theme.textMuted }}>
+            Nenhum resultado encontrado. Continuar criara um novo cadastro.
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
 function SportContextPanel({
   activeModality,
   isConfigured,
   onClearSportContext,
   onChangePositions,
+  showClearAction = true,
   sportContext,
   theme,
 }: {
@@ -994,6 +1304,7 @@ function SportContextPanel({
   isConfigured: boolean;
   onClearSportContext: (modality: SportModality) => void;
   onChangePositions: (modality: SportModality, positionCodes: ModalityPositionCode[]) => void;
+  showClearAction?: boolean;
   sportContext?: QuickPersonSportContext;
   theme: TeamExperienceTheme;
 }) {
@@ -1007,6 +1318,7 @@ function SportContextPanel({
         <View className="min-w-0 flex-1">
           <OptionSelectField
             label={`Posição - ${getModalityLabel(activeModality)}`}
+            mode="edit"
             modalTitle={`Posições - ${getModalityLabel(activeModality)}`}
             onChange={(value) => onChangePositions(activeModality, value)}
             options={getPositionSelectOptions(activeModality)}
@@ -1019,7 +1331,7 @@ function SportContextPanel({
           />
         </View>
 
-        {isConfigured ? (
+        {isConfigured && showClearAction ? (
           <Pressable
             accessibilityRole="button"
             className="h-[54px] w-[54px] items-center justify-center rounded-lg"

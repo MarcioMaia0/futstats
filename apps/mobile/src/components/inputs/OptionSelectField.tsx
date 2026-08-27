@@ -16,6 +16,7 @@ export type OptionSelectItem<TValue extends string = string> = {
 type OptionSelectFieldProps<TValue extends string = string> = {
   emptyLabel?: string;
   label: string;
+  mode?: 'view' | 'edit';
   modalTitle?: string;
   onChange: (value: TValue[]) => void;
   options: Array<OptionSelectItem<TValue>>;
@@ -23,6 +24,7 @@ type OptionSelectFieldProps<TValue extends string = string> = {
   searchPlaceholder?: string;
   searchEnabled?: boolean;
   selectionMode?: 'single' | 'multi';
+  selectedBorderHighlight?: boolean;
   theme: TeamExperienceTheme;
   value: TValue[];
   nativeID?: string;
@@ -32,6 +34,7 @@ type OptionSelectFieldProps<TValue extends string = string> = {
 export function OptionSelectField<TValue extends string = string>({
   emptyLabel = 'Nenhuma opcao encontrada.',
   label,
+  mode = 'edit',
   modalTitle,
   onChange,
   options,
@@ -39,6 +42,7 @@ export function OptionSelectField<TValue extends string = string>({
   searchPlaceholder = 'Buscar',
   searchEnabled = true,
   selectionMode = 'single',
+  selectedBorderHighlight = true,
   theme,
   value,
   nativeID,
@@ -110,6 +114,7 @@ export function OptionSelectField<TValue extends string = string>({
   }
 
   const summaryLabel = getSummaryLabel(selectedOptions, placeholder);
+  const isViewMode = mode === 'view';
 
   return (
     <View className="gap-2" nativeID={nativeID} testID={testID}>
@@ -119,11 +124,13 @@ export function OptionSelectField<TValue extends string = string>({
 
       <Pressable
         accessibilityRole="button"
-        className="min-h-[48px] flex-row items-center justify-between rounded-lg border px-3 py-2"
+        className="min-h-[48px] flex-row items-center justify-between rounded-lg px-3 py-2"
+        disabled={isViewMode}
         onPress={() => setIsOpen(true)}
         style={{
-          backgroundColor: theme.surfaceBase,
-          borderColor: selectedOptions.length ? theme.accentPrimary : theme.borderDefault,
+          backgroundColor: isViewMode ? 'transparent' : theme.surfaceBase,
+          borderColor: isViewMode ? 'transparent' : selectedBorderHighlight && selectedOptions.length ? theme.accentPrimary : theme.borderDefault,
+          borderWidth: isViewMode ? 0 : 1,
         }}
       >
         <View className="min-w-0 flex-1 pr-3">
@@ -151,7 +158,7 @@ export function OptionSelectField<TValue extends string = string>({
           )}
         </View>
 
-        <Ionicons color={theme.accentPrimary} name="chevron-down" size={18} />
+        {isViewMode ? null : <Ionicons color={theme.accentPrimary} name="chevron-down" size={18} />}
       </Pressable>
 
       <Modal animationType="fade" transparent visible={isOpen} onRequestClose={handleClose}>
