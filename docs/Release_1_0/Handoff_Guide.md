@@ -1,9 +1,9 @@
 ---
 title: Handoff Guide
 status: Approved
-version: 1.17.0
+version: 1.19.0
 owner: Product Architecture
-last_update: 2026-08-27
+last_update: 2026-12-18
 related_documents:
   - ../Documentation_Index.md
   - ./Current_Project_Status.md
@@ -16,6 +16,95 @@ related_documents:
 ---
 
 # Handoff Guide
+
+## Atualizacao de handoff em 2026-12-18
+
+### Estado atual resumido
+
+Sessao dedicada a banco/performance, a partir do diagnostico [Supabase_Diagnostico_2026-12-17.md](../Operations/Supabase_Diagnostico_2026-12-17.md). O runbook completo, com md5, rollback e resultados, esta em [Supabase_Hardening_Lotes_2026-12-17.md](../Operations/Supabase_Hardening_Lotes_2026-12-17.md). Dois commits em `main` (nao enviados ao remoto): `140f6a7` (lotes de hardening/performance) e `cb36bee` (lote A, midias no Storage).
+
+### Lotes aplicados em producao em 2026-12-18
+
+- **Seguranca e performance**: H1-H4 (escrita so por RPC, colunas sensiveis), P-A a P-F (indices, RLS initplan, policies sobrepostas, cron de push, RPCs). Advisors de `auth_rls_initplan` e `multiple_permissive_policies` foram a zero.
+- **M - Geolocalizacao**: `search_teams_by_location` passou a existir no remoto (a busca de times por raio estava quebrada); `create_team` ganhou latitude/longitude mantendo a definicao atual. Substitui o arquivo `20260801200000`, que nunca foi aplicado.
+- **S7**: `pg_temp` no `search_path` de todas as 82 funcoes `SECURITY DEFINER`.
+- **H5**: revogado INSERT/UPDATE/DELETE direto de `authenticated` em 10 tabelas sem policy de escrita (ex.: `persons`, `players`).
+- **Limpeza**: removida a sobrecarga ambigua de 2 parametros de `approve_team_join_request`.
+- **A - Midias no Storage**: `media_assets.public_url` deixou de guardar base64; as 73 imagens foram movidas para o bucket publico `media-assets` e conferidas byte a byte. A Agenda mais pesada caiu de ~2,7 MB para 12 kB por compromisso. Inclui Edge Function `media-storage-migrate` e segredo de Vault `project_base_url`.
+
+### Alteracoes no app (precisam de build novo por causa do `expo-image`)
+
+- Upload de imagem envia o arquivo direto ao Storage (`temporaryUploadService`); novo `RemoteImage` (cache em memoria/disco, sem fade, miniatura no tamanho exibido via transformacao do Storage) em avatares e escudos.
+- Perfil le a propria pessoa por `get_my_person_profile` (preparando o H4b).
+- Configuracoes do time mantem o handle do Instagram ja carregado ao reconstruir o rascunho.
+- Edge Function `team-social-instagram`: checa gestor antes de conectar e grava os token refs com service role.
+
+### Pendencias desta frente
+
+- **H4b** (`20261217140000`): aplicar apos publicar a versao do app que le o perfil por `get_my_person_profile`.
+- **Protecao contra senhas vazadas**: ligar em Dashboard > Authentication (acao do dono da conta).
+- **`migration repair`**: nao executado; nomes de migration remoto x local seguem desalinhados, sem efeito pratico enquanto `db push` continua proibido.
+- **Storage**: nao ha limpeza automatica de arquivos orfaos quando uma midia e apagada.
+- **Decisoes de produto em aberto**: janela de datas da Agenda e botao "Explorar".
+
+### Contas de teste
+
+Senha das contas de teste redefinida direto no banco em 2026-12-18 (sem e-mail). Credenciais em `apps/mobile/.env.test.local` (ignorado pelo git). `marcio` (Google) fica de fora.
+
+## Atualizacao de handoff em 2026-09-08
+
+### Estado atual resumido
+
+- A operacao ao vivo avancou para o fluxo de 1o tempo, intervalo e inicio local do 2o tempo.
+- O clique no cronometro abre o modal de controle do relogio.
+- O modal do cronometro foi padronizado com `rounded-xl`, titulo `text-4xl`, cronometro central grande e botoes principais no padrao visual do app.
+- No 1o tempo, o modal mostra `Pausa tecnica`, `Pausar` e `Fim do 1o tempo`.
+- Ao pausar, o modal nao fecha; ele troca para a acao de retorno ao jogo e mantem a acao de finalizar o periodo.
+- O botao `Terminar partida` nao aparece mais durante o 1o tempo; a acao final do periodo e `Fim do 1o tempo`.
+- A confirmacao de fim do periodo usa apenas um modal por vez: o modal do cronometro sai, a confirmacao entra; ao cancelar, a confirmacao fecha e o cronometro volta.
+- Quando o 1o tempo termina, a tela entra em `HALFTIME` e mostra `TeamMatchHalftimeSummaryScreen`.
+- A tela de intervalo mostra placar, escudos, gols agrupados por jogador/time, resumo estatistico e o grafico `Ritmo do jogo`.
+- O resumo omite metricas sem dado util, em vez de exibir mensagens de dado ausente.
+- A tela de intervalo usa `AppView`/grid responsivo e ajusta a altura do grafico: tablet usa altura maior, phone usa altura menor.
+- O botao `Continuar` abre o modal de inicio do 2o tempo; o modal tem tambem o botao `Cancelar` no padrao discreto para voltar ao intervalo.
+- `START_SECOND_HALF` esta implementado localmente para nao poluir os dados reais enquanto o registro completo de eventos do 2o tempo ainda nao esta fechado.
+- O grafico ganhou filtro de periodo `1o`/`2o` quando existe contexto de segundo tempo; no 1o tempo esse filtro nao aparece.
+- O rodape do grafico trocou a legenda com linha por badges com o nome dos times e a cor usada no grafico.
+- Jogadores da quadra e do banco da tela ao vivo podem ser arrastados.
+- Arrastar da quadra para o banco remove o jogador da quadra; arrastar do banco para a quadra posiciona o jogador na quadra.
+- Substituicao real ainda nao foi persistida; a decisao de produto continua sendo exigir confirmacao para os dois sentidos de troca.
+- `CourtPlayerToken` virou o componente visual comum para atleta em quadra e preview de arrasto, reduzindo diferencas de tamanho entre estado parado e estado arrastado.
+- O tamanho do badge e do texto do numero da camisa agora podem ser controlados separadamente por `badgeSize` e `badgeFontSize`.
+- A tela ao vivo passou a abrir menu radial de jogador por toque no atleta em quadra.
+- O primeiro nivel do menu radial contem `Ataque`, `Defesa` e `Substituicao`.
+- O submenu de `Ataque` contem `Chute`, `Drible`, `Falta` e `Passe`.
+- O menu radial e controlado pela tela como overlay sobre a quadra; ele calcula direcao horizontal/vertical com base na posicao do atleta para evitar sair da area visivel.
+- Acoes do menu ainda sao superficiais; o proximo passo e conectar cada escolha aos microfluxos de evento.
+- Foram substituidos/limpos os icones de eventos a partir de `deletar/layout/icones.svg`.
+- O sistema de icones agora usa paths em `matchEventIconPaths.ts`, com `MatchEventIcon` manipulando cor dinamica e excecoes de cartao amarelo/vermelho.
+- Icones atuais incluem `attack`, `defense`, `substitution`, `pass`, `shot`, `goal`, `foul`, `save`, `dribble`, `possession`, `card-yellow`, `card-red` e `all`.
+- Foi adicionado o asset `apps/mobile/src/assets/match-live/goal-front-shot-target.png` para o futuro microfluxo de chute, quando a tela mudar para a visao frontal do gol.
+- Os SVGs da quadra foram preparados para cores configuraveis por papel visual.
+- `PerspectiveCourt` aceita `courtColors` com `surface`, `area`, `centerCircle`, `line` e `outerSurface`.
+- O default atual fica centralizado em `apps/mobile/src/components/court/courtArtworkColors.ts` para cobrir partidas sem quadra cadastrada ou quadra sem configuracao de cores.
+- `scripts/inline-court-svg-styles.js` agora gera `data-court-role` nos SVGs inline e tambem exporta `goal3dSvg` a partir de `gol-3D-limp.svg`.
+- Validacao local recente:
+
+```cmd
+cd D:\xampp\htdocs\futstats-app\apps\mobile
+npm run typecheck
+```
+
+Resultado: passou apos a inclusao do default de cores da quadra.
+
+### Pontos de retomada recomendados
+
+1. Conectar o menu radial aos microfluxos reais de evento.
+2. Comecar por `Chute`, usando `goal-front-shot-target.png` para registrar alvo ou bola fora.
+3. Depois conectar `Passe`, incluindo o atalho futuro de duplo toque no atleta.
+4. Manter o 2o tempo local ate o contrato de persistencia de eventos novos estar fechado.
+5. Quando a tabela/configuracao de quadras estiver pronta, substituir `resolveCourtArtworkColors()` puro por merge entre dados do banco e `DEFAULT_COURT_ARTWORK_COLORS`.
+6. Antes de persistir substituicoes, adicionar modal de confirmacao para os dois fluxos: quadra para banco e banco para quadra.
 
 ## Atualizacao de handoff em 2026-08-27
 

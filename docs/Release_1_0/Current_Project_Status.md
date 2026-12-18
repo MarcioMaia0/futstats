@@ -1,9 +1,9 @@
 ﻿---
 title: Current Project Status
 status: Review
-version: 0.7.0
+version: 0.9.0
 owner: Product Architecture
-last_update: 2026-08-27
+last_update: 2026-12-18
 related_documents:
   - ./Handoff_Guide.md
   - ./Launch_Snapshot_Build_Sequence.md
@@ -22,9 +22,26 @@ related_documents:
 
 # Current Project Status
 
+## Atualizacao incremental em 2026-12-18
+
+Frente de banco/performance a partir de [Supabase_Diagnostico_2026-12-17.md](../Operations/Supabase_Diagnostico_2026-12-17.md). Detalhes, md5, rollback e medicoes em [Supabase_Hardening_Lotes_2026-12-17.md](../Operations/Supabase_Hardening_Lotes_2026-12-17.md). Commits em `main` (nao enviados): `140f6a7` e `cb36bee`.
+
+Aplicado em producao em 2026-12-18:
+
+- **Hardening e performance**: lotes H1-H4 (escrita so por RPC, colunas sensiveis via grant de coluna), P-A a P-F (indices prioritarios, drop de indices redundantes, RLS sem reavaliar `auth.uid()` por linha, split de policies sobrepostas, cron de push so com outbox pendente, boot e agenda com plano em cache). Advisors `auth_rls_initplan` e `multiple_permissive_policies` zerados.
+- **M - Geolocalizacao**: criada `search_teams_by_location` (a busca por raio estava quebrada no remoto) e colunas de geo em `teams`; `create_team` atualizado mantendo a definicao vigente.
+- **S7**: `pg_temp` no fim do `search_path` das 82 funcoes `SECURITY DEFINER`.
+- **H5**: revogado INSERT/UPDATE/DELETE direto de `authenticated` em 10 tabelas sem policy de escrita (a RLS ja negava; passou a depender de duas camadas).
+- **Limpeza**: removida a sobrecarga de 2 parametros de `approve_team_join_request` (ambigua com a de 3).
+- **A - Midias no Storage**: `media_assets` deixou de guardar imagem em base64; bucket publico `media-assets`, Edge Function `media-storage-migrate` e segredo de Vault `project_base_url`. As 73 imagens existentes foram migradas e conferidas byte a byte; payloads de notificacao cairam de ~1,2 MB para 29 kB.
+
+App (requer build novo pelo `expo-image`): upload direto ao Storage, componente `RemoteImage` com cache e miniatura no tamanho exibido, perfil via `get_my_person_profile`, correcao do handle do Instagram em configuracoes e checagem de gestor na Edge Function `team-social-instagram`.
+
+Pendente: H4b apos a publicacao do app; protecao contra senhas vazadas no Dashboard; `migration repair` (nomes remoto x local desalinhados, sem efeito pratico); limpeza de arquivos orfaos no Storage; decisoes de produto (janela da Agenda, botao Explorar). Reconciliacao do historico (lote R): snapshot `remote_schema_snapshot_2026-12-18.sql` e tres migrations so-remotas recuperadas para o repositorio.
+
 ## Objetivo
 
-Registrar o estado real do desenvolvimento em 2026-08-27 para retomada do projeto sem depender do historico da conversa.
+Registrar o estado real do desenvolvimento em 2026-09-08 para retomada do projeto sem depender do historico da conversa.
 
 ## Stack e validação
 
@@ -170,6 +187,25 @@ http://localhost:8081/?screen=matchLive&matchId=<MATCH_ID>
 - O banco de reservas fica dentro da aba `Banco` e usa os mesmos cards da pre-selecao/escalacao.
 - O banco mede o espaco real disponivel e alterna entre `wrappedRows`, `horizontalScroll` e `verticalScroll`.
 - Em celular landscape, o banco prioriza `verticalScroll` para aproveitar melhor o painel lateral estreito.
+- A tela ao vivo ja suporta drag local de atletas entre quadra e banco:
+  - banco para quadra posiciona o atleta na superficie;
+  - quadra para banco remove o atleta da superficie;
+  - a persistencia de substituicao ainda nao foi conectada e deve exigir confirmacao.
+- O clique no cronometro abre modal de controle com acoes por fase.
+- Durante o 1o tempo, as acoes sao `Pausa tecnica`, `Pausar` e `Fim do 1o tempo`.
+- Quando o jogo esta pausado, o modal mostra retorno ao jogo e fim do periodo, sem expor `Terminar partida` no 1o tempo.
+- Ao finalizar o 1o tempo, a tela entra em estado de intervalo e renderiza `TeamMatchHalftimeSummaryScreen`.
+- A tela de intervalo mostra placar, gols por jogador/time, resumo estatistico e grafico do 1o tempo.
+- O botao `Continuar` no intervalo abre o modal de inicio do 2o tempo, com botao `Cancelar` discreto para voltar ao intervalo.
+- O inicio do 2o tempo esta simulado localmente para preservar os dados reais do banco enquanto o registro final de eventos nao esta fechado.
+- O grafico `Ritmo do jogo` passa a exibir filtro `1o`/`2o` somente quando existe contexto de segundo tempo.
+- A legenda do grafico foi compactada para badges com nome dos times e cor correspondente.
+- O toque no atleta em quadra abre menu radial controlado pela tela.
+- O menu radial possui nivel raiz `Ataque`, `Defesa` e `Substituicao`; o nivel de ataque possui `Chute`, `Drible`, `Falta` e `Passe`.
+- O proximo passo operacional e ligar esses botoes aos microfluxos reais de evento.
+- O microfluxo de chute deve usar a imagem `apps/mobile/src/assets/match-live/goal-front-shot-target.png` como visao frontal do gol.
+- A quadra agora aceita cores configuraveis por papel visual via `courtColors`, com default central em `components/court/courtArtworkColors.ts`.
+- As cores esperadas para quadra cadastrada sao `surface`, `area`, `centerCircle`, `line` e `outerSurface`; quando nao houver registro/configuracao, o app usa o default.
 
 ### Elenco
 
