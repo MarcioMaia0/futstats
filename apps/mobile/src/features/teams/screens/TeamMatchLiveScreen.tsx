@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps, ReactNode, RefObject } from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   PanResponder,
@@ -334,8 +334,14 @@ export function TeamMatchLiveScreen({
     }),
     [courtOrientation, layout.deviceClass, layout.orientation],
   );
-  const sizing = resolveMatchLiveSizing(layout.width, layout.height, layout.isLandscape, layout.isTabletLike, courtOrientation);
-  const courtTokenVisualSizing = resolveMatchLiveCourtTokenVisualSizing(courtTokenSizing, sizing.layoutMode, courtOrientation);
+  const sizing = useMemo(
+    () => resolveMatchLiveSizing(layout.width, layout.height, layout.isLandscape, layout.isTabletLike, courtOrientation),
+    [layout.width, layout.height, layout.isLandscape, layout.isTabletLike, courtOrientation],
+  );
+  const courtTokenVisualSizing = useMemo(
+    () => resolveMatchLiveCourtTokenVisualSizing(courtTokenSizing, sizing.layoutMode, courtOrientation),
+    [courtTokenSizing, sizing.layoutMode, courtOrientation],
+  );
   const courtAvailableWidth = Math.max(220, sizing.courtPanelWidth - sizing.courtPaddingHorizontal * 2);
   const court = useMemo(
     () => resolveResponsiveCourtSize({
@@ -445,44 +451,6 @@ export function TeamMatchLiveScreen({
     [matchEvents, summaryPlayerIndex],
   );
   const shouldShowHalftimeSummary = operationPhase === 'HALFTIME' && !isSecondHalfStartModalVisible;
-  const layoutProps: MatchLiveLayoutProps = {
-    activeContextTab,
-    court,
-    courtOrientation,
-    courtTokenVisualSizing,
-    dragInteractions: {
-      benchDropRef,
-      courtDropRef,
-      draggingPlayerId,
-      onBenchLayout: measureBenchBounds,
-      onCourtLayout: measureCourtBounds,
-      onPlayerDragEnd: handlePlayerDragEnd,
-      onPlayerDragMove: handlePlayerDragMove,
-      onPlayerDragStart: handlePlayerDragStart,
-      onPlayerPress: handlePlayerPress,
-    },
-    graphPeriodPhase,
-    hasSecondHalfContext,
-    momentumAreaPoints,
-    momentumPoints,
-    operationPhase,
-    opponentCrestUrl,
-    opponentName,
-    onClockPress: () => setClockControlVisible(true),
-    onContextTabChange: setActiveContextTab,
-    onGraphPeriodChange: setActiveGraphPeriodPhase,
-    onPlayerActionSelect: handlePlayerActionSelect,
-    onToggleCourtOrientation: toggleTabletCourtOrientation,
-    playerActionMenu,
-    reserves,
-    score,
-    sizing,
-    starters,
-    team,
-    teamName,
-    theme,
-  };
-
   useEffect(() => {
     if (matchId) {
       return;
@@ -623,27 +591,27 @@ export function TeamMatchLiveScreen({
     setLiveCourtPlacements(buildInitialMatchLiveCourtPlacements(sourceStarters));
   }, [liveRosterSeedKey, sourceStarters]);
 
-  function toggleTabletCourtOrientation() {
+  const toggleTabletCourtOrientation = useCallback(() => {
     setTabletCourtOrientationOverride((current) => {
       const activeOrientation = current ?? courtOrientation;
 
       return activeOrientation === 'horizontal' ? 'vertical' : 'horizontal';
     });
-  }
+  }, [courtOrientation]);
 
-  function measureBenchBounds() {
+  const measureBenchBounds = useCallback(() => {
     measureBounds(benchDropRef, (bounds) => {
       benchBoundsRef.current = bounds;
     });
-  }
+  }, []);
 
-  function measureCourtBounds() {
+  const measureCourtBounds = useCallback(() => {
     measureBounds(courtDropRef, (bounds) => {
       courtBoundsRef.current = bounds;
     });
-  }
+  }, []);
 
-  function handlePlayerDragStart(playerId: string, screenPoint: CourtPoint) {
+  const handlePlayerDragStart = useCallback((playerId: string, screenPoint: CourtPoint) => {
     const player = liveRosterPlayersById.get(playerId);
 
     if (!player) {
@@ -653,9 +621,9 @@ export function TeamMatchLiveScreen({
     setPlayerActionMenu(null);
     setDragPreview({ player, x: screenPoint.x, y: screenPoint.y });
     setDraggingPlayerId(playerId);
-  }
+  }, [liveRosterPlayersById]);
 
-  function handlePlayerPress(playerId: string, anchorPoint: CourtPoint) {
+  const handlePlayerPress = useCallback((playerId: string, anchorPoint: CourtPoint) => {
     if (!liveCourtPlacements[playerId]) {
       return;
     }
@@ -671,18 +639,18 @@ export function TeamMatchLiveScreen({
         playerId,
       };
     });
-  }
+  }, [liveCourtPlacements]);
 
-  function handlePlayerActionSelect(actionId: MatchLivePlayerActionId) {
+  const handlePlayerActionSelect = useCallback((actionId: MatchLivePlayerActionId) => {
     if (actionId === 'attack') {
       setPlayerActionMenu((currentMenu) => currentMenu ? { ...currentMenu, level: 'attack' } : currentMenu);
       return;
     }
 
     setPlayerActionMenu(null);
-  }
+  }, []);
 
-  function handlePlayerDragMove(playerId: string, screenPoint: CourtPoint) {
+  const handlePlayerDragMove = useCallback((playerId: string, screenPoint: CourtPoint) => {
     const player = liveRosterPlayersById.get(playerId);
 
     if (!player) {
@@ -691,9 +659,9 @@ export function TeamMatchLiveScreen({
 
     setDragPreview({ player, x: screenPoint.x, y: screenPoint.y });
     setDraggingPlayerId(playerId);
-  }
+  }, [liveRosterPlayersById]);
 
-  function handlePlayerDragEnd(playerId: string, screenPoint: CourtPoint) {
+  const handlePlayerDragEnd = useCallback((playerId: string, screenPoint: CourtPoint) => {
     const courtPoint = courtBoundsRef.current
       ? screenPointToCourtPoint({
           courtBounds: courtBoundsRef.current,
@@ -726,7 +694,58 @@ export function TeamMatchLiveScreen({
         return next;
       });
     }
-  }
+  }, [courtOrientation, courtTokenVisualSizing]);
+
+  const dragInteractions = useMemo(
+    () => ({
+      benchDropRef,
+      courtDropRef,
+      draggingPlayerId,
+      onBenchLayout: measureBenchBounds,
+      onCourtLayout: measureCourtBounds,
+      onPlayerDragEnd: handlePlayerDragEnd,
+      onPlayerDragMove: handlePlayerDragMove,
+      onPlayerDragStart: handlePlayerDragStart,
+      onPlayerPress: handlePlayerPress,
+    }),
+    [
+      draggingPlayerId,
+      measureBenchBounds,
+      measureCourtBounds,
+      handlePlayerDragEnd,
+      handlePlayerDragMove,
+      handlePlayerDragStart,
+      handlePlayerPress,
+    ],
+  );
+
+  const layoutProps: MatchLiveLayoutProps = {
+    activeContextTab,
+    court,
+    courtOrientation,
+    courtTokenVisualSizing,
+    dragInteractions,
+    graphPeriodPhase,
+    hasSecondHalfContext,
+    momentumAreaPoints,
+    momentumPoints,
+    operationPhase,
+    opponentCrestUrl,
+    opponentName,
+    onClockPress: () => setClockControlVisible(true),
+    onContextTabChange: setActiveContextTab,
+    onGraphPeriodChange: setActiveGraphPeriodPhase,
+    onPlayerActionSelect: handlePlayerActionSelect,
+    onToggleCourtOrientation: toggleTabletCourtOrientation,
+    playerActionMenu,
+    reserves,
+    score,
+    sizing,
+    starters,
+    team,
+    teamName,
+    theme,
+  };
 
   async function refreshLiveMatchState() {
     if (!matchId) {
@@ -1098,7 +1117,9 @@ function TabletLandscapeMatchLiveLayout(props: MatchLiveLayoutProps) {
   );
 }
 
-function MatchLiveContextPanel({
+const MatchLiveContextPanel = memo(MatchLiveContextPanelBase);
+
+function MatchLiveContextPanelBase({
   activeTab,
   cardGap,
   cardHeight,
@@ -1219,7 +1240,9 @@ function MatchLiveContextPanel({
   );
 }
 
-function MatchLiveCourtPanel({
+const MatchLiveCourtPanel = memo(MatchLiveCourtPanelBase);
+
+function MatchLiveCourtPanelBase({
   children,
   court,
   courtOrientation,
@@ -1969,7 +1992,9 @@ function resolveMatchCurrentClockSecond(events: DevMatchLiveMatchEvent[]) {
   return Math.max(0, ...events.map((event) => event.clock_second));
 }
 
-function MatchLiveBenchPanel({
+const MatchLiveBenchPanel = memo(MatchLiveBenchPanelBase);
+
+function MatchLiveBenchPanelBase({
   cardGap,
   cardHeight,
   cardWidth,
@@ -2117,7 +2142,9 @@ function MatchLiveBenchPanel({
   );
 }
 
-function MatchLiveDraggableBenchPlayerCard({
+const MatchLiveDraggableBenchPlayerCard = memo(MatchLiveDraggableBenchPlayerCardBase);
+
+function MatchLiveDraggableBenchPlayerCardBase({
   cardHeight,
   cardWidth,
   hookId,
@@ -2140,26 +2167,29 @@ function MatchLiveDraggableBenchPlayerCard({
   player: DevMatchLiveReservePlayer;
   theme: ReturnType<typeof resolveTeamExperienceTheme>;
 }) {
-  const panResponder = PanResponder.create({
-    onMoveShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponderCapture: () => true,
-    onPanResponderGrant: (event: GestureResponderEvent) => {
-      onDragStart(player.memberId, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
-    },
-    onPanResponderMove: (event: GestureResponderEvent) => {
-      onDragMove(player.memberId, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
-    },
-    onPanResponderRelease: (event: GestureResponderEvent) => {
-      onDragEnd(player.memberId, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
-    },
-    onPanResponderTerminate: (event: GestureResponderEvent) => {
-      onDragEnd(player.memberId, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
-    },
-    onPanResponderTerminationRequest: () => false,
-    onShouldBlockNativeResponder: () => true,
-    onStartShouldSetPanResponder: () => true,
-    onStartShouldSetPanResponderCapture: () => true,
-  });
+  const panResponder = useMemo(
+    () => PanResponder.create({
+      onMoveShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponderCapture: () => true,
+      onPanResponderGrant: (event: GestureResponderEvent) => {
+        onDragStart(player.memberId, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
+      },
+      onPanResponderMove: (event: GestureResponderEvent) => {
+        onDragMove(player.memberId, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
+      },
+      onPanResponderRelease: (event: GestureResponderEvent) => {
+        onDragEnd(player.memberId, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
+      },
+      onPanResponderTerminate: (event: GestureResponderEvent) => {
+        onDragEnd(player.memberId, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
+      },
+      onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
+      onStartShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponderCapture: () => true,
+    }),
+    [onDragStart, onDragMove, onDragEnd, player.memberId],
+  );
 
   return (
     <View style={[webDragLockStyle, { opacity: isHidden ? 0 : 1 }]} {...panResponder.panHandlers}>
