@@ -2124,30 +2124,43 @@ function RosterPlayersByModality({
 }) {
   const [selectedFrameType, setSelectedFrameType] = useState<TeamRosterFrameType>('FIRST_FRAME');
   const selectedFrameCount = team.modality_frame_counts[selectedModality] ?? 1;
-  const selectedSquad = selectedSquadId ? squads.find((squad) => squad.id === selectedSquadId) ?? null : null;
-  const modalityMembers = teamRosterPresentation.sortRosterMembersByTacticalPosition(
-    members
-      .filter((member) => member.roles.includes('PLAYER'))
-      .filter((member) => teamRosterPresentation.hasPlayerModality(member, selectedModality))
-      .filter((member) => {
-        if (!selectedSquadId) {
-          return true;
-        }
-
-        if (member.squadIds.includes(selectedSquadId)) {
-          return true;
-        }
-
-        if (member.squadIds.length) {
-          return false;
-        }
-
-        return selectedSquad ? teamRosterPresentation.isSquadCompatibleWithPersonGender(selectedSquad, member.gender) : true;
-      }),
-    selectedModality,
+  const selectedSquad = useMemo(
+    () => (selectedSquadId ? squads.find((squad) => squad.id === selectedSquadId) ?? null : null),
+    [selectedSquadId, squads],
   );
-  const relatedMembers = modalityMembers.filter((member) => teamRosterPresentation.isMemberAssignedToAnyFrame(member, selectedModality, selectedFrameCount, squads, selectedSquadId));
-  const unassignedMembers = modalityMembers.filter((member) => !relatedMembers.some((related) => related.id === member.id));
+  const modalityMembers = useMemo(
+    () =>
+      teamRosterPresentation.sortRosterMembersByTacticalPosition(
+        members
+          .filter((member) => member.roles.includes('PLAYER'))
+          .filter((member) => teamRosterPresentation.hasPlayerModality(member, selectedModality))
+          .filter((member) => {
+            if (!selectedSquadId) {
+              return true;
+            }
+
+            if (member.squadIds.includes(selectedSquadId)) {
+              return true;
+            }
+
+            if (member.squadIds.length) {
+              return false;
+            }
+
+            return selectedSquad ? teamRosterPresentation.isSquadCompatibleWithPersonGender(selectedSquad, member.gender) : true;
+          }),
+        selectedModality,
+      ),
+    [members, selectedModality, selectedSquadId, selectedSquad],
+  );
+  const relatedMembers = useMemo(
+    () => modalityMembers.filter((member) => teamRosterPresentation.isMemberAssignedToAnyFrame(member, selectedModality, selectedFrameCount, squads, selectedSquadId)),
+    [modalityMembers, selectedModality, selectedFrameCount, squads, selectedSquadId],
+  );
+  const unassignedMembers = useMemo(
+    () => modalityMembers.filter((member) => !relatedMembers.some((related) => related.id === member.id)),
+    [modalityMembers, relatedMembers],
+  );
   const frameGroups: TeamRosterFrameGroup[] = getRosterFrameGroups(selectedFrameCount);
   const activeFrameGroup = frameGroups.find((frameGroup) => frameGroup.frameType === selectedFrameType) ?? frameGroups[0];
   const shouldUseFrameTabs = isCompact && frameGroups.length > 1;

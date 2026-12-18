@@ -217,20 +217,32 @@ export function CreateTeamWizardScreen({ onBack, onCreated }: CreateTeamWizardSc
 
     return searchBrazilStates(draft.regionState);
   }, [draft.regionState, shouldShowManualLocationFields]);
-  const shouldShowStateOptions = Boolean(
-    draft.regionState.trim() &&
-      locationStateOptions.length &&
-      !locationStateOptions.some((option) => normalizeLocationText(option.name) === normalizeLocationText(draft.regionState)),
+  const shouldShowStateOptions = useMemo(
+    () =>
+      Boolean(
+        draft.regionState.trim() &&
+          locationStateOptions.length &&
+          !locationStateOptions.some((option) => normalizeLocationText(option.name) === normalizeLocationText(draft.regionState)),
+      ),
+    [draft.regionState, locationStateOptions],
   );
-  const shouldShowCityOptions = Boolean(
-    !isCitySearchLoading &&
-      locationCityOptions.length &&
-      !locationCityOptions.some((city) => normalizeLocationText(city) === normalizeLocationText(draft.regionCity)),
+  const shouldShowCityOptions = useMemo(
+    () =>
+      Boolean(
+        !isCitySearchLoading &&
+          locationCityOptions.length &&
+          !locationCityOptions.some((city) => normalizeLocationText(city) === normalizeLocationText(draft.regionCity)),
+      ),
+    [isCitySearchLoading, locationCityOptions, draft.regionCity],
   );
-  const shouldShowDistrictOptions = Boolean(
-    !isDistrictSearchLoading &&
-      locationDistrictOptions.length &&
-      !locationDistrictOptions.some((prediction) => normalizeLocationText(prediction.primaryText) === normalizeLocationText(draft.regionZone)),
+  const shouldShowDistrictOptions = useMemo(
+    () =>
+      Boolean(
+        !isDistrictSearchLoading &&
+          locationDistrictOptions.length &&
+          !locationDistrictOptions.some((prediction) => normalizeLocationText(prediction.primaryText) === normalizeLocationText(draft.regionZone)),
+      ),
+    [isDistrictSearchLoading, locationDistrictOptions, draft.regionZone],
   );
 
   useEffect(() => {
