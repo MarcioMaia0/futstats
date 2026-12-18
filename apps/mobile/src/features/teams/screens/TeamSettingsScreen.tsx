@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Image,
@@ -243,6 +243,8 @@ export function TeamSettingsScreen({
   const isCompact = width < 520;
   const shellWidth = Math.min(width - 32, 760);
   const [draft, setDraft] = useState<TeamSettingsDraft>(() => buildInitialDraft(team));
+  // Team whose social connections are already loaded into draft.socialAccounts.
+  const socialAccountsTeamIdRef = useRef<string | null>(null);
   const [selectedPublicationChannel, setSelectedPublicationChannel] = useState<TeamPublicationChannelId>('APP');
   const [crestPreviewUrl, setCrestPreviewUrl] = useState<string | null>(team.crest_url);
   const [isCrestUploading, setIsCrestUploading] = useState(false);
@@ -340,10 +342,20 @@ export function TeamSettingsScreen({
     }));
   }
 
-  useEffect(() => {
-    const nextDraft = buildInitialDraft(team);
+  // buildInitialDraft has no social connections (they load separately), so rebuilding
+  // the draft for the same team keeps the social accounts already loaded.
+  function resetDraftFromTeam(nextTeam: typeof team) {
+    setDraft((current) => {
+      const nextDraft = buildInitialDraft(nextTeam);
 
-    setDraft(nextDraft);
+      return socialAccountsTeamIdRef.current === nextTeam.id
+        ? { ...nextDraft, socialAccounts: current.socialAccounts }
+        : nextDraft;
+    });
+  }
+
+  useEffect(() => {
+    resetDraftFromTeam(team);
     setCrestPreviewUrl(team.crest_url);
   }, [team.id, team.crest_url, teamModalitiesKey, teamModalityFrameCountsKey]);
 
@@ -486,6 +498,7 @@ export function TeamSettingsScreen({
           return;
         }
 
+        socialAccountsTeamIdRef.current = team.id;
         setDraft((current) => ({
           ...current,
           socialAccounts: mergeSocialConnections(current.socialAccounts, connections),
@@ -1190,7 +1203,7 @@ export function TeamSettingsScreen({
       );
 
       setTeamSquads(syncedSquads);
-      setDraft(buildInitialDraft(savedTeam));
+      resetDraftFromTeam(savedTeam);
       setCrestPreviewUrl(savedTeam.crest_url);
       onTeamSaved?.(savedTeam);
       onThemeOverridesChange?.(savedTeam.theme ?? null);

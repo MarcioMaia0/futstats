@@ -1,3 +1,8 @@
+-- SUBSTITUIDO por 20261218120000_team_geolocation_search_m.sql (lote M, 2026-12-18).
+-- Este arquivo NUNCA foi aplicado no remoto e NAO deve ser aplicado: seu create_team e
+-- anterior a create_team_creator_as_president e zeraria teams.region_zone. Mantido so como
+-- historico; numa reconstrucao local do zero o lote M redefine create_team depois dele.
+
 alter table public.teams
   add column if not exists region_district text,
   add column if not exists latitude numeric(10, 7),

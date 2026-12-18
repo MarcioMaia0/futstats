@@ -80,7 +80,7 @@ export async function fetchCurrentUserProfileSummary(): Promise<UserProfileSumma
   }
 
   const user = userRow as UserRow | null;
-  const person = user?.person_id ? await fetchPerson(user.person_id) : null;
+  const person = user?.person_id ? await fetchMyPerson() : null;
 
   return {
     avatarUrl: user?.avatar_url ?? null,
@@ -141,12 +141,10 @@ export async function saveCurrentUserProfileSettings(
   return fetchCurrentUserProfileSummary();
 }
 
-async function fetchPerson(personId: string): Promise<PersonRow | null> {
-  const { data, error } = await supabase
-    .from('persons')
-    .select('id, full_name, nickname, gender, birth_date')
-    .eq('id', personId)
-    .maybeSingle();
+// birth_date is not readable column-wise by authenticated (hardening H4b), so the
+// current user's own person profile comes from a SECURITY DEFINER RPC.
+async function fetchMyPerson(): Promise<PersonRow | null> {
+  const { data, error } = await supabase.rpc('get_my_person_profile').maybeSingle();
 
   if (error) {
     throw error;

@@ -195,6 +195,22 @@ async function handleComplete({
     );
   }
 
+  // Authorize with the user's own session before touching tokens: only team managers
+  // may connect the team's Instagram. The connection itself is then written once by
+  // the service role, because token references are not writable by authenticated
+  // (hardening H4).
+  const { data: isManager, error: managerError } = await userClient.rpc('is_team_manager', {
+    p_team_id: teamId,
+  });
+
+  if (managerError) {
+    return jsonResponse({ error: managerError.message }, 400);
+  }
+
+  if (isManager !== true) {
+    return jsonResponse({ error: 'Only team managers can connect the team Instagram.' }, 403);
+  }
+
   const shortLivedToken = await exchangeAuthorizationCode({
     authorizationCode,
     clientId: instagramAppId,
@@ -260,7 +276,7 @@ async function handleComplete({
 
   const channelUrl = `https://instagram.com/${profile.username}`;
 
-  const { data, error } = await userClient
+  const { data, error } = await adminClient
     .from('team_social_connections')
     .upsert(
       {
@@ -310,10 +326,10 @@ async function handleValidate({
     return jsonResponse({ error: 'SOCIAL_CONNECTION_ENCRYPTION_KEY is not configured.' }, 500);
   }
 
-  const { data: connection, error: connectionError } = await userClient
+  const { data: visibleConnection, error: connectionError } = await userClient
     .from('team_social_connections')
     .select(
-      'team_id, platform, handle, channel_url, connection_status, external_account_id, access_token_ref, token_expires_at, publish_events_enabled, last_validated_at',
+      'team_id, platform, handle, channel_url, connection_status, external_account_id, token_expires_at, publish_events_enabled, last_validated_at',
     )
     .eq('team_id', teamId)
     .eq('platform', 'INSTAGRAM')
@@ -322,6 +338,26 @@ async function handleValidate({
   if (connectionError) {
     return jsonResponse({ error: connectionError.message }, 400);
   }
+
+  // access_token_ref is not readable by authenticated (hardening H4). The row was
+  // authorized above through the user's own RLS; only the secret reference comes
+  // from the service role.
+  const { data: tokenRefRow, error: tokenRefError } = visibleConnection
+    ? await adminClient
+        .from('team_social_connections')
+        .select('access_token_ref')
+        .eq('team_id', teamId)
+        .eq('platform', 'INSTAGRAM')
+        .maybeSingle()
+    : { data: null, error: null };
+
+  if (tokenRefError) {
+    return jsonResponse({ error: tokenRefError.message }, 400);
+  }
+
+  const connection = visibleConnection
+    ? { ...visibleConnection, access_token_ref: tokenRefRow?.access_token_ref ?? null }
+    : null;
 
   if (!connection?.access_token_ref) {
     return jsonResponse({ error: 'Instagram account is not connected yet.' }, 400);

@@ -1,10 +1,11 @@
 ---
 title: Supabase Hardening Phase 6
 status: Applied
-version: 1.1.0
+version: 1.2.0
 owner: Product Architecture
-last_update: 2026-08-01
+last_update: 2026-12-17
 related_documents:
+  - ./Supabase_Diagnostico_2026-12-17.md
   - ../Release_1_0/Current_Project_Status.md
   - ../Release_1_0/Open_Issues.md
   - ../QA/Phase_6_Regression_Checklist.md
@@ -131,3 +132,77 @@ Validacao executada:
 - Nao rodar `supabase migration repair` sem plano explicito.
 - Aplicar hardening em migrations pequenas e reversiveis conceitualmente.
 - Depois de cada lote, reexecutar advisors e regressao focada.
+
+## Regras de desenvolvimento do banco
+
+Adicionadas em 2026-12-17 a partir de [Supabase_Diagnostico_2026-12-17.md](./Supabase_Diagnostico_2026-12-17.md). Elas atacam as causas raiz dos achados daquele diagnostico. Valem para toda migration nova, nao so para hardening.
+
+### 1. Escrita somente por RPC, com lista branca explicita
+
+- Regra padrao: o app escreve no banco **apenas via RPC** (`SECURITY DEFINER`, validando `auth.uid()` e o papel dentro da funcao). Tabelas recebem policies de `SELECT` e nada mais.
+- Escrita direta via REST so e permitida nas tabelas da lista branca abaixo. Incluir ou remover uma tabela exige atualizar esta lista na mesma migration.
+- Nas tabelas da lista branca:
+  - nunca usar policy `FOR ALL`: criar policies separadas para `INSERT`, `UPDATE` e `DELETE`, e uma unica policy de `SELECT` por papel;
+  - liberar `UPDATE` so nas colunas necessarias (`grant update (col1, col2) on ... to authenticated`), nunca na tabela inteira. Colunas de identidade ou vinculo (`person_id`, `user_id`, `team_id`, `role`, `status` de aprovacao, `deleted_at`) nunca sao atualizaveis diretamente.
+- `anon` nao escreve em nenhuma tabela. RPCs pre-login sao a unica superficie anonima (`resolve_login_identifier`, `check_username_availability`).
+- Colunas sensiveis (data de nascimento, dados fisicos, telefone, referencias de token) so sao expostas por `GRANT` de coluna ou por RPC, nunca por policy `using (true)` sobre a tabela inteira.
+- Policies sempre `TO authenticated` (ou `anon` quando intencional), nunca `TO public`.
+- Em policies, chamar funcoes que nao dependem da linha via subselect: `(select auth.uid())`, `(select public.is_app_admin())`.
+
+Lista branca de escrita direta (estado do app em 2026-12-17; colunas a restringir nos lotes H1/H4):
+
+| Tabela | Operacoes usadas pelo app |
+|---|---|
+| `users` | `UPDATE (avatar_url)` |
+| `media_assets` | `INSERT`, `UPDATE` (proprias) |
+| `teams` | `UPDATE` (gestor) |
+| `team_settings` | `UPSERT` (gestor) |
+| `team_modalities` | `INSERT`, `UPDATE`, `DELETE` (gestor) |
+| `team_squads` | `INSERT`, `UPDATE` (gestor) |
+| `team_squad_players` | `INSERT`, `UPDATE` (gestor) |
+| `team_social_connections` | `UPSERT` (gestor, sem colunas de token) |
+| `venues` | `INSERT`, `UPDATE`, `DELETE` |
+| `team_view_preferences` | `UPSERT` (proprias) |
+
+Todas as demais tabelas, incluindo `user_team_roles`, `team_members`, `team_players`, eleicoes, agenda, partidas, solicitacoes e claim, sao escritas apenas por RPC.
+
+### 2. Fluxo de migrations: arquivo primeiro, staging antes de producao
+
+- Toda mudanca de schema, policy, grant ou funcao nasce como arquivo em `supabase/migrations/`, antes de ser aplicada em qualquer ambiente.
+- A migration e aplicada e validada primeiro em um ambiente nao produtivo: stack local (`supabase start`) ou branch de desenvolvimento do Supabase. So depois vai para o projeto `vjivzajsnbhunnbacrgh`.
+- O Supabase MCP fica configurado como `read_only=true` e e usado para diagnostico, advisors e validacao pos-deploy. Aplicacao em producao via MCP e excecao e precisa ser registrada neste documento.
+- Quando uma migration for aplicada em producao, o nome registrado no remoto deve ser igual ao nome do arquivo. Se o remoto gerar outra versao (timestamp), renomear o arquivo local para essa versao no mesmo commit.
+- Nada de SQL avulso em producao (SQL editor, script de limpeza, correcao rapida). Se precisou rodar, vira arquivo de migration com o mesmo conteudo.
+- Correcao de uma funcao e feita com `create or replace` da propria funcao. Nao criar wrappers versionados (`*_core_AAAAMMDD_*`). Os existentes devem ser consolidados quando o fluxo estabilizar.
+- Depois de cada migration: reexecutar advisors de security e performance e conferir `list_migrations` contra a pasta local.
+
+### 3. Testes de autorizacao (RLS e RPC) automatizados
+
+- Manter uma suite pgTAP em `supabase/tests/`, rodada contra a stack local ou o branch antes de qualquer deploy.
+- Os testes simulam usuarios reais (`set local role authenticated` + `request.jwt.claims`) e cobrem, no minimo, os perfis: usuario sem time, membro, atleta, comissao, diretor, presidente, admin global e `anon`.
+- Para cada tabela e cada RPC nova, a migration vem acompanhada de testes que respondem "logado como X, consigo fazer Y?", incluindo os casos que **devem falhar**. Exemplos obrigatorios a partir do diagnostico:
+  - usuario comum nao consegue alterar `users.person_id`, `deleted_at` ou `username` diretamente;
+  - diretor nao consegue inserir ou alterar `user_team_roles`, nem gravar votos em nome de outro membro;
+  - usuario de fora do time nao le agenda, contatos, presenca nem elenco do time;
+  - nenhum usuario le `birth_date`, `height_cm`, `weight_kg` ou colunas de token de outra pessoa.
+- Advisors nao substituem esses testes: eles checam configuracao (grants, `search_path`, indices), nao regra de autorizacao.
+
+### 4. Midia fora do banco
+
+- Imagens e arquivos ficam no Supabase Storage. O banco guarda apenas a referencia (`storage_path` e/ou URL publica) e metadados.
+- Proibido gravar conteudo binario ou base64 (`data:...`) em colunas de texto ou JSON, incluindo `media_assets.public_url` e `notifications.payload`.
+- RPCs de listagem (agenda, elenco, escalacao, notificacoes) devolvem o identificador da midia ou a URL, nunca o conteudo. O app faz cache das imagens.
+- Os 73 registros base64 existentes devem ser migrados para o Storage (lote A do diagnostico).
+
+### Checklist por migration
+
+- [ ] Arquivo criado em `supabase/migrations/` antes de aplicar.
+- [ ] Aplicada e validada em local ou branch antes de producao.
+- [ ] Nenhuma policy `FOR ALL` ou `TO public`; `auth.uid()` em subselect.
+- [ ] Escrita direta so em tabela da lista branca, com `GRANT` por coluna.
+- [ ] Funcoes `SECURITY DEFINER` com `set search_path = public, pg_temp` e grants revisados (`revoke` de `public`/`anon` quando pos-login).
+- [ ] FKs novas com indice.
+- [ ] Testes pgTAP de autorizacao novos ou atualizados, incluindo os casos negativos.
+- [ ] Nenhum dado binario/base64 em coluna.
+- [ ] Advisors reexecutados e `list_migrations` conferido apos o deploy.
+- [ ] Regressao focada do fluxo afetado.
