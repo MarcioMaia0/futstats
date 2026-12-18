@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Image,
@@ -325,9 +325,23 @@ export function TeamSettingsScreen({
     [modalitySquadConfigs],
   );
 
-  function updateDraft<K extends keyof TeamSettingsDraft>(key: K, value: TeamSettingsDraft[K]) {
+  const updateDraft = useCallback(<K extends keyof TeamSettingsDraft,>(key: K, value: TeamSettingsDraft[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
-  }
+  }, []);
+
+  const draftTextHandlers = useRef(new Map<keyof TeamSettingsDraft, (value: string) => void>());
+  const getDraftTextHandler = useCallback(
+    <K extends keyof TeamSettingsDraft,>(key: K) => {
+      const cache = draftTextHandlers.current;
+      let handler = cache.get(key);
+      if (!handler) {
+        handler = (value: string) => updateDraft(key, value as TeamSettingsDraft[K]);
+        cache.set(key, handler);
+      }
+      return handler;
+    },
+    [updateDraft],
+  );
 
   function updateSocial(platform: SocialPlatform, patch: Partial<SocialAccountDraft>) {
     setDraft((current) => ({
@@ -1274,7 +1288,7 @@ export function TeamSettingsScreen({
               label="Nome oficial do time"
               placeholder="Ex.: Old'Dog Futebol Clube"
               value={draft.name}
-              onChangeText={(value) => updateDraft('name', value)}
+              onChangeText={getDraftTextHandler('name')}
               theme={experienceTheme}
             />
 
@@ -1283,7 +1297,7 @@ export function TeamSettingsScreen({
               label="Nome de exibição"
               placeholder="Ex.: Old'Dog F C"
               value={draft.displayName}
-              onChangeText={(value) => updateDraft('displayName', value)}
+              onChangeText={getDraftTextHandler('displayName')}
               theme={experienceTheme}
             />
           </View>
@@ -1305,7 +1319,7 @@ export function TeamSettingsScreen({
               label="Primeira cor"
               placeholder="#F2AD24"
               value={draft.firstColor}
-              onChangeText={(value) => updateDraft('firstColor', value)}
+              onChangeText={getDraftTextHandler('firstColor')}
               theme={experienceTheme}
             />
             <SettingsField
@@ -1313,7 +1327,7 @@ export function TeamSettingsScreen({
               label="Segunda cor"
               placeholder="#181818"
               value={draft.secondColor}
-              onChangeText={(value) => updateDraft('secondColor', value)}
+              onChangeText={getDraftTextHandler('secondColor')}
               theme={experienceTheme}
             />
             <SettingsField
@@ -1321,7 +1335,7 @@ export function TeamSettingsScreen({
               label="Terceira cor"
               placeholder="#8E8E8E"
               value={draft.thirdColor}
-              onChangeText={(value) => updateDraft('thirdColor', value)}
+              onChangeText={getDraftTextHandler('thirdColor')}
               theme={experienceTheme}
             />
           </View>
@@ -2422,7 +2436,7 @@ function TeamContactEditorModal({
   );
 }
 
-function SettingsField({
+const SettingsField = memo(function SettingsField({
   hookId,
   keyboardType = 'default',
   label,
@@ -2470,7 +2484,7 @@ function SettingsField({
       />
     </View>
   );
-}
+});
 
 function TeamPublicationSettingsCard({
   draft,
