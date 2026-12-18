@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
@@ -177,6 +177,7 @@ export function TeamRosterScreen({
   );
   const rosterModalities: SportModality[] = configuredRosterModalities.length ? configuredRosterModalities : ['FUTSAL'];
   const [selectedRosterModality, setSelectedRosterModality] = useState<SportModality>(rosterModalities[0]);
+  const selectedRosterModalities = useMemo(() => [selectedRosterModality], [selectedRosterModality]);
   const activeSquads = useMemo(
     () => squads.filter((squad) => squad.modality === selectedRosterModality),
     [selectedRosterModality, squads],
@@ -324,7 +325,7 @@ export function TeamRosterScreen({
     setIsQuickAddOpen(true);
   }
 
-  function openMemberConfig(member: TeamRosterMember) {
+  const openMemberConfig = useCallback((member: TeamRosterMember) => {
     setSelectedMember(member);
     setMemberConfigMode('view');
     setMemberConfigDraftAvatarUploadToken(null);
@@ -341,7 +342,7 @@ export function TeamRosterScreen({
     setMemberConfigDraftPlayerFrameContextsBySquadId(buildInitialPlayerFrameContexts(member, squads, team.modality_frame_counts));
     setMemberConfigDraftPositionCodesByModality(member.positionCodesByModality);
     setIsMemberConfigOpen(true);
-  }
+  }, [squads, team]);
 
   function closeMemberConfigModal() {
     setIsMemberConfigOpen(false);
@@ -987,7 +988,7 @@ export function TeamRosterScreen({
               <RosterPlayersByModality
                 members={members}
                 isCompact={isCompact}
-                modalities={[selectedRosterModality]}
+                modalities={selectedRosterModalities}
                 onSelectModality={setSelectedRosterModality}
                 onSelectSquad={setSelectedSquadId}
                 selectedAgeCategory={contextSelection.ageCategory}
@@ -2071,7 +2072,9 @@ function SingleContextStaffRoleDetails({
   );
 }
 
-function RosterMetricCard({
+const RosterMetricCard = memo(RosterMetricCardBase);
+
+function RosterMetricCardBase({
   label,
   theme,
   value,
@@ -2095,7 +2098,9 @@ function RosterMetricCard({
   );
 }
 
-function RosterPlayersByModality({
+const RosterPlayersByModality = memo(RosterPlayersByModalityBase);
+
+function RosterPlayersByModalityBase({
   isCompact,
   members,
   modalities,
@@ -2469,7 +2474,9 @@ function FrameTabs({
   );
 }
 
-function RosterSection({
+const RosterSection = memo(RosterSectionBase);
+
+function RosterSectionBase({
   emptyLabel,
   iconFamily = 'ionicons',
   iconName,
