@@ -287,6 +287,7 @@ export async function fetchTeamRoster(teamId: string): Promise<TeamRosterMember[
     { data: squadStaffRows, error: squadStaffError },
     { data: squadStaffFrameRows, error: squadStaffFrameError },
     { data: mediaRows, error: mediaError },
+    { data: modalityPositionRows, error: modalityPositionsError },
   ] = await Promise.all([
     userIds.length
       ? supabase
@@ -344,6 +345,13 @@ export async function fetchTeamRoster(teamId: string): Promise<TeamRosterMember[
           .select('id, public_url')
           .in('id', avatarMediaIds)
       : Promise.resolve({ data: [], error: null }),
+    playerIds.length
+      ? supabase
+          .from('modality_positions')
+          .select('id, code, label, modality, sort_order')
+          .eq('is_active', true)
+          .order('sort_order', { ascending: true })
+      : Promise.resolve({ data: [], error: null }),
   ]);
 
   if (rolesError) {
@@ -379,13 +387,6 @@ export async function fetchTeamRoster(teamId: string): Promise<TeamRosterMember[
   }
 
   const positionRows = (playerPositionRows ?? []) as PlayerPositionRow[];
-  const { data: modalityPositionRows, error: modalityPositionsError } = playerIds.length
-    ? await supabase
-        .from('modality_positions')
-        .select('id, code, label, modality, sort_order')
-        .eq('is_active', true)
-        .order('sort_order', { ascending: true })
-    : { data: [], error: null };
 
   if (modalityPositionsError) {
     throw modalityPositionsError;

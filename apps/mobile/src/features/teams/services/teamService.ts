@@ -380,43 +380,41 @@ export async function fetchFirstManagedTeam(personId: string, options: { isAppAd
     return null;
   }
 
-  const { data: modalitiesRows, error: modalitiesError } = await supabase
-    .from('team_modalities')
-    .select('modality, default_match_frame_count')
-    .eq('team_id', teamId)
-    .order('modality', { ascending: true });
+  const [
+    { data: modalitiesRows, error: modalitiesError },
+    { data: teamSettingsRow, error: teamSettingsError },
+    { data: crestRow, error: crestError },
+  ] = await Promise.all([
+    supabase
+      .from('team_modalities')
+      .select('modality, default_match_frame_count')
+      .eq('team_id', teamId)
+      .order('modality', { ascending: true }),
+    supabase
+      .from('team_settings')
+      .select(
+        'comments_enabled, default_publish_team_events, public_feed_enabled, reactions_enabled, ui_accent_on_primary_color, ui_accent_primary_color, ui_border_default_color, ui_surface_base_color, ui_surface_card_color, ui_text_muted_color, ui_text_primary_color',
+      )
+      .eq('team_id', teamId)
+      .maybeSingle(),
+    teamRow.crest_media_id
+      ? supabase.from('media_assets').select('public_url').eq('id', teamRow.crest_media_id).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+  ]);
 
   if (modalitiesError) {
     throw modalitiesError;
   }
 
-  const { data: teamSettingsRow, error: teamSettingsError } = await supabase
-    .from('team_settings')
-    .select(
-      'comments_enabled, default_publish_team_events, public_feed_enabled, reactions_enabled, ui_accent_on_primary_color, ui_accent_primary_color, ui_border_default_color, ui_surface_base_color, ui_surface_card_color, ui_text_muted_color, ui_text_primary_color',
-    )
-    .eq('team_id', teamId)
-    .maybeSingle();
-
   if (teamSettingsError) {
     throw teamSettingsError;
   }
 
-  let crestUrl: string | null = null;
-
-  if (teamRow.crest_media_id) {
-    const { data: mediaRow, error: mediaError } = await supabase
-      .from('media_assets')
-      .select('public_url')
-      .eq('id', teamRow.crest_media_id)
-      .maybeSingle();
-
-    if (mediaError) {
-      throw mediaError;
-    }
-
-    crestUrl = mediaRow?.public_url ?? null;
+  if (crestError) {
+    throw crestError;
   }
+
+  const crestUrl: string | null = crestRow?.public_url ?? null;
 
   return {
     id: teamRow.id,
@@ -1415,8 +1413,11 @@ export async function fetchTeamSummary(teamId: string): Promise<TeamSummary | nu
     return null;
   }
 
-  const [{ data: modalitiesRows, error: modalitiesError }, { data: teamSettingsRow, error: teamSettingsError }] =
-    await Promise.all([
+  const [
+    { data: modalitiesRows, error: modalitiesError },
+    { data: teamSettingsRow, error: teamSettingsError },
+    { data: crestRow, error: crestError },
+  ] = await Promise.all([
       supabase
         .from('team_modalities')
         .select('modality, default_match_frame_count')
@@ -1429,6 +1430,9 @@ export async function fetchTeamSummary(teamId: string): Promise<TeamSummary | nu
         )
         .eq('team_id', teamId)
         .maybeSingle(),
+      teamRow.crest_media_id
+        ? supabase.from('media_assets').select('public_url').eq('id', teamRow.crest_media_id).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
     ]);
 
   if (modalitiesError) {
@@ -1439,21 +1443,11 @@ export async function fetchTeamSummary(teamId: string): Promise<TeamSummary | nu
     throw teamSettingsError;
   }
 
-  let crestUrl: string | null = null;
-
-  if (teamRow.crest_media_id) {
-    const { data: mediaRow, error: mediaError } = await supabase
-      .from('media_assets')
-      .select('public_url')
-      .eq('id', teamRow.crest_media_id)
-      .maybeSingle();
-
-    if (mediaError) {
-      throw mediaError;
-    }
-
-    crestUrl = mediaRow?.public_url ?? null;
+  if (crestError) {
+    throw crestError;
   }
+
+  const crestUrl: string | null = crestRow?.public_url ?? null;
 
   return {
     id: teamRow.id,
