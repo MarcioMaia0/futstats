@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps } from 'react';
 import { Image, Pressable, Text, View } from 'react-native';
+import { RemoteImage } from '../media/RemoteImage';
 import { useEffect, useState } from 'react';
 
 import type { TeamExperienceTheme } from '../../theme/teamExperienceTheme';
@@ -93,13 +94,20 @@ export function AppBottomBar({
             >
               <View>
                 {item.key === 'profile' && shouldShowProfileAvatar ? (
-                  <Image
+                  <RemoteImage
                     accessibilityLabel="Avatar do perfil"
-                    className="h-[45px] w-[45px] rounded-full"
+                    displayHeight={45}
+                    displayWidth={45}
                     onError={() => setHasProfileAvatarError(true)}
                     resizeMode="cover"
-                    source={{ uri: profileAvatarUrl ?? '' }}
-                    style={{ borderColor: active ? theme.accentPrimary : theme.textMuted, borderWidth: 1 }}
+                    style={{
+                      borderColor: active ? theme.accentPrimary : theme.textMuted,
+                      borderRadius: 9999,
+                      borderWidth: 1,
+                      height: 45,
+                      width: 45,
+                    }}
+                    uri={profileAvatarUrl ?? ''}
                   />
                 ) : (
                   <Ionicons color={active ? theme.accentPrimary : theme.textMuted} name={item.icon} size={26} />

@@ -11,6 +11,8 @@ import {
   type ViewStyle,
 } from 'react-native';
 
+import { RemoteImage } from './RemoteImage';
+
 const fallbackPlayerAthleteImage = require('../../assets/player-frames/fallback-player-athlete.png');
 
 type AngledImageTiltDirection = 'left' | 'right';
@@ -58,6 +60,7 @@ export function AngledImage({
   const normalizedSkewDeg = Math.max(0, Math.abs(skewDeg));
   const signedSkewDeg = tiltDirection === 'right' ? -normalizedSkewDeg : normalizedSkewDeg;
   const imageSource = didImageFail ? null : source ?? (imageUri ? { uri: imageUri } : null);
+  const remoteUri = getRemoteUri(imageSource);
   const compensation = Math.ceil(Math.tan((normalizedSkewDeg * Math.PI) / 180) * height) + leftBorderWidth + rightBorderWidth;
   const imageWidth = width + compensation;
 
@@ -95,7 +98,16 @@ export function AngledImage({
           },
         ]}
       >
-        {imageSource ? (
+        {remoteUri ? (
+          <RemoteImage
+            displayHeight={height * IMAGE_OVERSIZE}
+            displayWidth={imageWidth * IMAGE_OVERSIZE}
+            onError={() => setDidImageFail(true)}
+            resizeMode={resizeMode}
+            style={[styles.image, imageStyle]}
+            uri={remoteUri}
+          />
+        ) : imageSource ? (
           <Image 
             onError={() => setDidImageFail(true)}
             resizeMode={resizeMode} 
@@ -110,6 +122,17 @@ export function AngledImage({
       </View>
     </View>
   );
+}
+
+// styles.image renders the picture at 105% of its box.
+const IMAGE_OVERSIZE = 1.05;
+
+function getRemoteUri(imageSource: ImageSourcePropType | null) {
+  if (imageSource && typeof imageSource === 'object' && !Array.isArray(imageSource) && typeof imageSource.uri === 'string') {
+    return /^https?:\/\//.test(imageSource.uri) ? imageSource.uri : null;
+  }
+
+  return null;
 }
 
 const styles = StyleSheet.create({

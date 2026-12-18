@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { Image, Text, View, type StyleProp, type TextStyle } from 'react-native';
+import { RemoteImage } from '../media/RemoteImage';
 
 const fallbackPlayerAthleteImage = require('../../assets/player-frames/fallback-player-athlete.png');
 
@@ -107,11 +108,13 @@ export function PersonAvatarSummary({
           {...hookProps(hookId ? `${hookId}-avatar-container` : undefined)}
         >
           {shouldUseRemoteAvatar ? (
-            <Image
+            <RemoteImage
+              displayHeight={avatarSize}
+              displayWidth={avatarSize}
               onError={() => setDidAvatarFail(true)}
               resizeMode="cover"
-              source={{ uri: avatarUrl ?? '' }}
               style={{ height: '100%', width: '100%' }}
+              uri={avatarUrl ?? ''}
               {...hookProps(hookId ? `${hookId}-avatar-image` : undefined)}
             />
           ) : shouldUseIconFallback ? (

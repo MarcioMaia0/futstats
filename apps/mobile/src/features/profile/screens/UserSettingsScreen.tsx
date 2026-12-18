@@ -3,6 +3,7 @@ import * as ImagePicker from 'expo-image-picker';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { RemoteImage } from '../../../components/media/RemoteImage';
 
 import { OptionSelectField } from '../../../components/inputs/OptionSelectField';
 import { PublicationSettingsCard } from '../../../components/settings/PublicationSettingsCard';
@@ -1248,7 +1249,7 @@ function TeamThemeCopyPanel({
         >
           <View className="h-10 w-10 items-center justify-center overflow-hidden rounded-full" style={{ backgroundColor: theme.surfaceBase }}>
             {team.crest_url ? (
-              <Image className="h-full w-full" resizeMode="cover" source={{ uri: team.crest_url }} />
+              <RemoteImage displayHeight={40} displayWidth={40} resizeMode="cover" style={{ height: '100%', width: '100%' }} uri={team.crest_url} />
             ) : (
               <Ionicons color={theme.accentPrimary} name="shield-outline" size={20} />
             )}

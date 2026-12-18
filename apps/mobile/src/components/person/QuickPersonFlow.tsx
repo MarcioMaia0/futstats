@@ -2,6 +2,7 @@
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useMemo, useState } from 'react';
 import { Image, Modal, Pressable, Text, TextInput, View } from 'react-native';
+import { RemoteImage } from '../media/RemoteImage';
 
 import {
   getModalityLabel,
@@ -1254,10 +1255,12 @@ function QuickPersonCandidateResults({
                   style={{ backgroundColor: theme.surfaceCard, borderColor: theme.accentPrimary }}
                 >
                   {candidate.avatarUrl ? (
-                    <Image
-                      className="h-full w-full"
+                    <RemoteImage
+                      displayHeight={40}
+                      displayWidth={40}
                       resizeMode="cover"
-                      source={{ uri: candidate.avatarUrl }}
+                      style={{ height: '100%', width: '100%' }}
+                      uri={candidate.avatarUrl}
                       {...quickHookProps(`quick-person-flow-search-result-${candidate.id}-avatar`)}
                     />
                   ) : (

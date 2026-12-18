@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
 import { Image, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { RemoteImage } from '../../../components/media/RemoteImage';
 
 import { OptionSelectField } from '../../../components/inputs/OptionSelectField';
 import { ThemedTextureBackground } from '../../../components/layout/ThemedTextureBackground';
@@ -337,7 +338,7 @@ export function JoinTeamSearchScreen({
                   {...hookProps('join-team-container-latest-request-crest')}
                 >
                   {latestRequest.crest_url ? (
-                    <Image className="h-full w-full" resizeMode="cover" source={{ uri: latestRequest.crest_url }} />
+                    <RemoteImage displayHeight={54} displayWidth={54} resizeMode="cover" style={{ height: '100%', width: '100%' }} uri={latestRequest.crest_url} />
                   ) : (
                     <Ionicons color={theme.accentPrimary} name="shield-outline" size={28} />
                   )}
@@ -410,7 +411,7 @@ export function JoinTeamSearchScreen({
                         {...hookProps(`join-team-container-result-crest-${item.team_id}`)}
                       >
                         {item.crest_url ? (
-                          <Image className="h-full w-full" resizeMode="cover" source={{ uri: item.crest_url }} />
+                          <RemoteImage displayHeight={70} displayWidth={70} resizeMode="cover" style={{ height: '100%', width: '100%' }} uri={item.crest_url} />
                         ) : (
                           <Ionicons color={theme.accentPrimary} name="shield-outline" size={28} />
                         )}
@@ -481,7 +482,7 @@ export function JoinTeamSearchScreen({
                     {...hookProps('join-team-modal-team-crest')}
                   >
                     {selectedTeam.crest_url ? (
-                      <Image className="h-full w-full" resizeMode="cover" source={{ uri: selectedTeam.crest_url }} />
+                      <RemoteImage displayHeight={70} displayWidth={70} resizeMode="cover" style={{ height: '100%', width: '100%' }} uri={selectedTeam.crest_url} />
                     ) : (
                       <Ionicons color={theme.accentPrimary} name="shield-outline" size={28} />
                     )}

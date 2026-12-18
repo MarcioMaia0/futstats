@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Image, Pressable, Text, View } from 'react-native';
+import { RemoteImage } from '../../../../components/media/RemoteImage';
 
 import { AppView } from '../../../../components/layout/AppPrimitives';
 import type { TeamExperienceTheme } from '../../../../theme/teamExperienceTheme';
@@ -170,7 +171,7 @@ function LatestPostCard({
           style={{ borderColor: experienceTheme.accentPrimary, borderWidth: 1 }}
         >
           {crestUri ? (
-            <Image resizeMode="contain" source={{ uri: crestUri }} style={{ height: '100%', width: '100%' }} />
+            <RemoteImage displayHeight={50} displayWidth={50} resizeMode="contain" style={{ height: '100%', width: '100%' }} uri={crestUri} />
           ) : (
             <Ionicons color={experienceTheme.accentPrimary} name="shield-outline" size={16} />
           )}

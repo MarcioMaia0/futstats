@@ -1,7 +1,7 @@
 ---
 title: Supabase Hardening - Lotes de 2026-12-17 (runbook de aplicacao)
-status: Applied in production (H1-P-F, M, S7, H5 e limpeza em 2026-12-18; H4b pendente)
-version: 1.1.0
+status: Applied in production (H1-P-F, M, S7, H5, limpeza e A em 2026-12-18; H4b pendente)
+version: 1.2.0
 owner: Product Architecture
 last_update: 2026-12-18
 related_documents:
@@ -195,3 +195,32 @@ longitude da quadra) passam a aparecer.
   `migration repair --status applied` para as 7 versoes locais sem registro e
   `--status reverted` para as 6 versoes so-remotas que tem equivalente local. Os 3 arquivos
   recuperados ja tem a mesma versao do registro remoto e nao precisam de nada.
+
+## Lote A - midias no Storage (2026-12-18)
+
+Migration `20261218130000_media_assets_storage_a` + Edge Function `media-storage-migrate`
+(verify_jwt desligado: so processa registros ainda em base64, sem entrada do chamador) +
+segredo de Vault `project_base_url` (URL publica do projeto, nao e segredo).
+
+- Bucket publico `media-assets` (5 MB; jpeg/png/webp). Upload so em `<auth.uid()>/`; sem
+  UPDATE/DELETE para usuarios. Escolha consciente: quem tem a URL ve a imagem (como no
+  `user-avatars`); os caminhos tem UUID aleatorio.
+- Trigger valida o que o app grava: URL nao-data so de objeto do proprio usuario no bucket.
+  Data URIs (versoes antigas do app) continuam aceitos e sao convertidos automaticamente via
+  pg_net -> Edge Function.
+- Migracao do legado: 73 de 73 registros convertidos; os 73 arquivos conferidos byte a byte
+  contra o backup (`~/futstats-local/backups/prod_2026-12-18_pre_lote_a`, WSL). 12 substituicoes em notificacoes
+  (avatar copiado trocado pela URL); nenhuma notificacao ficou com base64.
+- Efeito: maior `public_url` caiu de 186 KB para 156 bytes; payloads de notificacao somam 29 kB
+  (antes ~1,2 MB); a Agenda do time 556697f3 caiu de ~2,7 MB para 12 kB por compromisso.
+- App (precisa de build novo por causa do `expo-image`): upload direto ao Storage
+  (`temporaryUploadService`), `RemoteImage` com cache em memoria/disco, sem fade, e pedido da
+  imagem no tamanho exibido x densidade da tela pela transformacao do Storage (mesmo
+  enquadramento, formato original, qualidade 90; o original nunca e ampliado). Aplicado em
+  AngledImage (Agenda, confronto, escalacao), barra inferior, resumo de pessoa, busca de
+  pessoa, configuracoes do usuario, perfil do time e busca de times. Nao alterados por estarem
+  em edicao: `CourtPlayerToken` e as telas de jogo ao vivo/pre-jogo (usam AngledImage, que ja
+  foi coberto).
+- Custo: a transformacao de imagens do Supabase e cobrada por imagem de origem distinta por
+  mes (acima da cota do plano).
+- Pendente: arquivos orfaos no Storage quando uma midia e apagada (nao ha limpeza automatica).

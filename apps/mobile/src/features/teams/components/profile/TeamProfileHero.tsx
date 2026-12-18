@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image, Text, View } from 'react-native';
+import { RemoteImage } from '../../../../components/media/RemoteImage';
 
 import type { TeamExperienceTheme } from '../../../../theme/teamExperienceTheme';
 import type { TeamSummary } from '../../services/teamService';
@@ -45,10 +46,12 @@ export function TeamProfileHero({
                 {...hookProps('team-profile-container-crest-shell')}
               >
                 {crestUri ? (
-                  <Image
+                  <RemoteImage
+                    displayHeight={crestSize}
+                    displayWidth={crestSize}
                     resizeMode="contain"
-                    source={{ uri: crestUri }}
                     style={{ height: '100%', width: '100%' }}
+                    uri={crestUri}
                     {...hookProps('team-profile-image-crest')}
                   />
                 ) : (
