@@ -46,6 +46,13 @@ import {
   type TeamSquadGenderCategory,
 } from '../services/teamService';
 import {
+  buildDefaultModalitySquadConfig,
+  hookProps,
+  uniqueValues,
+  type ModalitySquadConfig,
+  type TeamColorKey,
+} from '../utils/teamDraftConfig';
+import {
   normalizeLocationText,
   searchBrazilCities,
   searchBrazilStates,
@@ -61,18 +68,6 @@ import {
 type CreateTeamWizardScreenProps = {
   onBack?: () => void;
   onCreated?: (result: CreatedTeamResult) => void;
-};
-
-function hookProps(id: string) {
-  return {
-    nativeID: id,
-    testID: id,
-  };
-}
-
-type TeamColorKey = 'firstColor' | 'secondColor' | 'thirdColor';
-type ModalitySquadConfig = {
-  categories: Partial<Record<TeamSquadAgeCategory, TeamSquadGenderCategory[]>>;
 };
 
 type SocialAccountDraft = {
@@ -2008,14 +2003,6 @@ function SectionTitle({
   );
 }
 
-function buildDefaultModalitySquadConfig(): ModalitySquadConfig {
-  return {
-    categories: {
-      ADULT: ['MALE'],
-    },
-  };
-}
-
 function syncDraftModalitiesFromConfigs(draft: WizardDraft): WizardDraft {
   const configuredModalities = getConfiguredModalities(draft.modalitySquadConfigs);
   const nextFrameCounts = configuredModalities.reduce<WizardDraft['modalityFrameCounts']>((counts, modality) => {
@@ -2066,10 +2053,6 @@ function buildTeamSquadConfigurationPayloads(
       modality,
     };
   });
-}
-
-function uniqueValues<TValue extends string>(values: TValue[]): TValue[] {
-  return Array.from(new Set(values));
 }
 
 function sanitizeNumericInput(value: string, maxLength: number) {

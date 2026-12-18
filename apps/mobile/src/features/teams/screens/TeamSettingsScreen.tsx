@@ -91,6 +91,13 @@ import {
   type TeamSummary,
   type TeamVenue,
 } from '../services/teamService';
+import {
+  buildDefaultModalitySquadConfig,
+  hookProps,
+  uniqueValues,
+  type ModalitySquadConfig,
+  type TeamColorKey,
+} from '../utils/teamDraftConfig';
 
 type TeamSettingsScreenProps = {
   initialThemeOverrides?: TeamExperienceThemeOverrides | null;
@@ -102,7 +109,6 @@ type TeamSettingsScreenProps = {
   team: TeamSummary;
 };
 
-type TeamColorKey = 'firstColor' | 'secondColor' | 'thirdColor';
 type TeamPublicationChannelId = 'APP' | SocialPlatform;
 type ThemeTokenKey =
   | 'accentOnPrimary'
@@ -175,10 +181,6 @@ type TeamContactDraft = {
   userId: string | null;
 };
 
-type ModalitySquadConfig = {
-  categories: Partial<Record<TeamSquadAgeCategory, TeamSquadGenderCategory[]>>;
-};
-
 type ThemeEditorDraft = AppThemeEditorDraft;
 
 type ActiveColorTarget =
@@ -222,13 +224,6 @@ const THEME_TOKEN_SECTIONS: Array<{
     ],
   },
 ];
-
-function hookProps(id: string) {
-  return {
-    nativeID: id,
-    testID: id,
-  };
-}
 
 export function TeamSettingsScreen({
   initialThemeOverrides = null,
@@ -3234,14 +3229,6 @@ function normalizeModalityConfigGenderCategory(genderCategory: TeamSquadGenderCa
   return genderCategory === 'NOT_APPLICABLE' || genderCategory === 'MIXED' ? 'MALE' : genderCategory;
 }
 
-function buildDefaultModalitySquadConfig(): ModalitySquadConfig {
-  return {
-    categories: {
-      ADULT: ['MALE'],
-    },
-  };
-}
-
 function buildTeamSquadConfigurationPayloads(
   modalities: SportModality[],
   configs: Partial<Record<SportModality, ModalitySquadConfig>>,
@@ -3306,10 +3293,6 @@ function getConfiguredGenderCategories(config?: ModalitySquadConfig): TeamSquadG
       .flat()
       .filter((genderCategory): genderCategory is TeamSquadGenderCategory => Boolean(genderCategory)),
   );
-}
-
-function uniqueValues<TValue extends string>(values: TValue[]): TValue[] {
-  return Array.from(new Set(values));
 }
 
 function buildEmptyVenueDraft(): TeamVenueDraft {
