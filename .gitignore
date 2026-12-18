@@ -1,0 +1,22 @@
+# --- FUTSTATS root .gitignore ---
+
+# Pasta de rascunho: elementos de layout e testes, nao versionar
+/deletar/
+
+# Arquivos de backup (ex.: layout-3.ai.bak6a91c26b)
+*.bak
+*.bak*
+*~
+
+# Temporarios do Supabase CLI
+/supabase/.temp/
+
+# Arquivos de ambiente com segredos (reforco; apps/mobile ja ignora .env*.local)
+.env
+.env.*
+!.env.example
+
+# Arquivos de sistema operacional
+.DS_Store
+Thumbs.db
+desktop.ini

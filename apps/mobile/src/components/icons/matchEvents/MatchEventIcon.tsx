@@ -4,14 +4,18 @@ import { MATCH_EVENT_ICON_PATHS, type MatchEventIconPathDatum } from './matchEve
 
 export type MatchEventIconName =
   | 'all'
+  | 'attack'
   | 'card-red'
   | 'card-yellow'
+  | 'defense'
   | 'dribble'
   | 'foul'
   | 'goal'
+  | 'pass'
   | 'possession'
   | 'save'
-  | 'shot';
+  | 'shot'
+  | 'substitution';
 
 type MatchEventIconProps = {
   backgroundColor?: string;
@@ -38,10 +42,6 @@ export function MatchEventIcon({ backgroundColor = '#171717', color, name, size 
   return (
     <Svg height={size} viewBox={iconData.viewBox} width={size}>
       {iconData.paths.map((rawPath, index) => {
-        if (index < 2) {
-          return null;
-        }
-
         const path: MatchEventIconPathDatum = rawPath;
 
         return (
@@ -51,8 +51,8 @@ export function MatchEventIcon({ backgroundColor = '#171717', color, name, size 
               backgroundColor,
               cardFill,
               color,
-              index,
               isCutout: path.className === 'cls-1',
+              role: path.role,
             })}
             key={`${name}-${index}`}
           />
@@ -66,20 +66,20 @@ function resolvePathFill({
   backgroundColor,
   cardFill,
   color,
-  index,
   isCutout,
+  role,
 }: {
   backgroundColor: string;
   cardFill: string | null;
   color: string;
-  index: number;
   isCutout: boolean;
+  role?: MatchEventIconPathDatum['role'];
 }) {
   if (isCutout) {
     return backgroundColor;
   }
 
-  if (cardFill && index === 2) {
+  if (cardFill && role === 'card-fill') {
     return cardFill;
   }
 

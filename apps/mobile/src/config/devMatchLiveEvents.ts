@@ -46,12 +46,18 @@ export type DevMatchLiveMatchEvent = {
   marking_failure_match_player_id?: string | null;
   metadata?: {
     assist_team_member_id?: string;
+    card_color?: 'YELLOW' | 'RED';
+    corner?: boolean;
     description?: string;
+    event_kind?: 'CORNER' | string;
     foul_context?: 'COMMITTED' | 'SUFFERED';
     marking_failure_team_member_id?: string;
     opponent_label?: string;
     primary_team_member_id?: string;
     secondary_team_member_id?: string;
+    source?: string;
+    source_event_id?: string;
+    set_piece?: 'CORNER' | string;
   };
   origin_x?: number | null;
   origin_y?: number | null;
@@ -109,17 +115,6 @@ export const DEV_MATCH_LIVE_MOMENTUM_WINDOW_SECONDS = 10 * MINUTE;
 export const DEV_MATCH_LIVE_MOMENTUM_BUCKET_SECONDS = 2;
 
 export const DEV_MATCH_LIVE_EVENTS: DevMatchLiveMatchEvent[] = [
-  {
-    clock_second: 0,
-    completion_stage: 'MINIMAL',
-    event_order: 1,
-    event_type: 'PERIOD_START',
-    id: 'dev-live-event-period-start-first-half',
-    is_quick_mode: true,
-    participant_side: 'HOME',
-    period_phase: 'FIRST_HALF',
-    time_confidence: 'HIGH',
-  },
   {
     body_part: 'RIGHT_FOOT',
     clock_second: 2 * MINUTE + 18,

@@ -1,9 +1,9 @@
 ---
 title: Screen: Lineup And Live Operation
 status: Draft
-version: 1.13.0
+version: 1.14.0
 owner: Product Architecture
-last_update: 2026-08-27
+last_update: 2026-09-08
 related_documents:
   - ../../Domain/Matches.md
   - ../../Implementation/Core_Flows/Advanced_Match_Implementation.md
@@ -31,7 +31,7 @@ Servir como superficie operacional unica para:
 - rolagem vertical no container externo quando a quantidade de cards exigir;
 - estrutura pensada para celular e tablet, sem impedir uso em desktop.
 
-## Estado implementado em 2026-08-27
+## Estado implementado em 2026-09-08
 
 ### Pre-selecao
 
@@ -106,6 +106,66 @@ http://localhost:8081/?screen=matchLive&matchId=<MATCH_ID>
 - A aba `Banco` mostra os reservas usando os mesmos cards visuais da pre-selecao/escalacao.
 - O antigo botao `Reservas` e a gaveta sobreposta deixaram de ser o padrao da tela ao vivo.
 - O placar/faltas/relogio sao derivados dos eventos persistidos quando `match_events` existe para a partida.
+- O rodape do grafico usa badges com os nomes dos times e a cor de cada serie, em vez de linha + texto.
+- O filtro `1o`/`2o` aparece no grafico somente quando o 2o tempo ja existe no contexto da tela.
+- A tela permite arrastar atletas entre quadra e banco em estado local.
+- Arrastar do banco para a quadra posiciona o atleta.
+- Arrastar da quadra para o banco remove o atleta da superficie.
+- A confirmacao e a persistencia de substituicao ainda nao foram implementadas.
+- O toque em atleta da quadra abre menu radial contextual.
+- O primeiro nivel do menu radial contem `Ataque`, `Defesa` e `Substituicao`.
+- O submenu de `Ataque` contem `Chute`, `Drible`, `Falta` e `Passe`.
+- O menu radial e renderizado como overlay controlado pela tela, ancorado no percentual visual do atleta.
+- O posicionamento dos botoes do menu considera bordas da quadra para abrir para dentro da area visivel.
+- O clique no cronometro abre modal de controle do periodo.
+- No 1o tempo, o modal mostra `Pausa tecnica`, `Pausar` e `Fim do 1o tempo`.
+- Ao pausar, o modal permanece aberto e troca para retorno ao jogo.
+- A confirmacao de fim de periodo substitui o modal do cronometro; cancelar fecha a confirmacao e reabre o modal de controle.
+- Ao terminar o 1o tempo, a tela mostra a tela de intervalo.
+
+### Intervalo
+
+- `TeamMatchHalftimeSummaryScreen` representa o estado entre 1o e 2o tempo.
+- A tela mostra:
+  - placar com escudos;
+  - gols agrupados por jogador e lado;
+  - tempos dos gols abaixo do nome do jogador;
+  - resumo estatistico;
+  - grafico `Ritmo do jogo` do 1o tempo;
+  - botao principal `Continuar`.
+- O primeiro bloco de placar nao deve ter aparencia de card; a leitura visual prioriza escudos e numeros grandes.
+- O `x` do placar deve ser menor que os numeros.
+- Quando nao houver imagem do atleta, usar o fallback visual de atleta, nao icone generico.
+- Estatisticas sem dado util devem ser omitidas.
+- A estrutura ja reserva espaco conceitual para escanteios, finalizacoes no alvo, finalizacoes para fora, precisao, defesas, faltas, dribles, cartoes e posse.
+- A tela usa grid responsivo:
+  - em phone, conteudo em uma coluna;
+  - em tablet, resumo e gols podem dividir colunas.
+- O grafico usa altura menor em phone e maior em tablet.
+- O botao `Continuar` abre o modal de inicio do 2o tempo.
+- O modal de inicio do 2o tempo mostra escudos, nomes e placar.
+- O modal possui botao `Cancelar` discreto acima do botao principal, para retornar a tela de intervalo.
+- `Iniciar 2o tempo` inicia a contagem local do 2o tempo.
+- Por enquanto, os eventos do 2o tempo ficam locais para nao alterar os dados reais do banco.
+
+### Quadra configuravel
+
+- `PerspectiveCourt` aceita `courtColors`.
+- A configuracao deve vir do cadastro da quadra quando houver esse dado no banco.
+- Quando nao houver quadra cadastrada, ou quando a quadra nao tiver cores, usar o default central:
+
+```text
+apps/mobile/src/components/court/courtArtworkColors.ts
+```
+
+- Chaves visuais:
+  - `surface`;
+  - `area`;
+  - `centerCircle`;
+  - `line`;
+  - `outerSurface`.
+- `outerSurface` tambem controla o fundo externo/container da quadra.
+- Os SVGs fonte devem manter cores guia para o script gerar `data-court-role` corretamente.
 
 ## Modos principais
 

@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "mobile-web-local-supabase",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\Users\\mcode\\AppData\\Local\\Temp\\claude\\s\\052003060928\\scratchpad\\start-web-local.ps1"],
+      "port": 8081
+    },
+    {
+      "name": "mobile-web-prod-supabase",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": ["-NoProfile", "-Command", "Set-Location 'D:\\xampp\\htdocs\\futstats-app\\apps\\mobile'; Remove-Item Env:EXPO_PUBLIC_SUPABASE_URL, Env:EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY -ErrorAction SilentlyContinue; $env:CI='1'; npx expo start --web --port 8082 --clear --offline"],
+      "port": 8082
+    }
+  ]
+}

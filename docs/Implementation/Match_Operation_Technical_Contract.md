@@ -1,9 +1,9 @@
 ---
 title: Match Operation Technical Contract
 status: Draft
-version: 1.14.0
+version: 1.15.0
 owner: Product Architecture
-last_update: 2026-08-27
+last_update: 2026-09-08
 related_documents:
   - ../Frontend/Screens/Lineup_And_Live_Operation.md
   - ../Frontend/Screens/Match_Scoreboard.md
@@ -53,7 +53,7 @@ Fechar o recorte tecnico da superficie operacional de partida, incluindo:
 - jogadores adversarios locais nao entram no dominio global de `persons/players`;
 - a memoria de adversario pertence ao time que registrou.
 
-## Estado implementado/prototipado em 2026-08-27
+## Estado implementado/prototipado em 2026-09-08
 
 - A agenda ja possui ponto de entrada `Pre-jogo`, mas a abertura persistida de `matches` por quadro ainda nao foi finalizada.
 - `TeamPreMatchSelectionScreen` e `TeamPreMatchLineupScreen` ja existem no app mobile como superficies de pre-jogo.
@@ -78,6 +78,20 @@ Fechar o recorte tecnico da superficie operacional de partida, incluindo:
 - O antigo botao solto de `Reservas` foi substituido por um painel contextual com abas.
 - A area contextual atual alterna entre `Ritmo do jogo` e `Banco`.
 - O banco e calculado por um componente unico responsivo, com modos `wrappedRows`, `horizontalScroll` e `verticalScroll`.
+- A tela ao vivo possui controle de cronometro por modal, com acoes de pausa, retorno e fim de periodo.
+- O fim do 1o tempo leva para a tela `TeamMatchHalftimeSummaryScreen`.
+- A tela de intervalo consome eventos do periodo para montar placar, grupos de gols, resumo estatistico e grafico do periodo.
+- O inicio do 2o tempo esta implementado localmente na UI por `START_SECOND_HALF`, sem persistir novos eventos no banco por enquanto.
+- O grafico suporta filtro de periodo entre `FIRST_HALF` e `SECOND_HALF` quando existe contexto de segundo tempo.
+- A legenda do grafico foi compactada para badges dos times com a cor da serie.
+- A tela ao vivo possui drag local de jogadores entre quadra e banco, mas ainda nao persiste `match_substitutions`.
+- O menu radial de jogador foi iniciado como overlay controlado pela tela.
+- O primeiro nivel do menu radial mostra `Ataque`, `Defesa` e `Substituicao`.
+- O submenu de ataque mostra `Chute`, `Drible`, `Falta` e `Passe`.
+- As acoes do menu ainda precisam ser conectadas aos microfluxos de evento.
+- A quadra reutilizavel `PerspectiveCourt` aceita `courtColors`, com default em `courtArtworkColors.ts`.
+- Os SVGs de quadra inline usam `data-court-role` para permitir trocar `surface`, `area`, `centerCircle`, `line` e `outerSurface`.
+- `goal3dSvg` foi adicionado como export gerado para futuro fluxo de chute/alvo.
 
 ## Enums novos ou consolidados
 
@@ -160,6 +174,7 @@ Fechar o recorte tecnico da superficie operacional de partida, incluindo:
   - menu radial de contexto `Ataque/Defesa` e acoes primarias;
 - `BallTargetBoard`
   - visao frontal do gol para destino da bola;
+  - asset visual atual: `apps/mobile/src/assets/match-live/goal-front-shot-target.png`;
 - `BenchSwapTray`
   - area de banco para substituicoes;
 - `GuestPlayerQuickCreateCard`
@@ -174,6 +189,8 @@ Fechar o recorte tecnico da superficie operacional de partida, incluindo:
   - `Ritmo do jogo`;
   - leitura visual de eventos e posse explicita;
   - implementacao atual usa `react-native-svg` na area grafica;
+  - filtro de periodo `1o`/`2o` aparece apenas quando existe contexto de segundo tempo;
+  - legenda de times usa badges coloridas, nao linha + texto;
   - pode evoluir para `@shopify/react-native-skia` se a performance/animacao exigir;
 - `MatchLiveContextPanel`
   - painel com abas para conteudos operacionais da tela ao vivo;
@@ -183,6 +200,7 @@ Fechar o recorte tecnico da superficie operacional de partida, incluindo:
   - banco de reservas dentro do painel contextual;
   - usa `PreMatchPlayerFrameCard`;
   - mede a area disponivel e delega a distribuicao para `resolveBenchPanelLayout`;
+  - recebe interacoes de drag/drop controladas pela tela;
 - `resolveBenchPanelLayout`
   - retorna `wrappedRows`, `horizontalScroll` ou `verticalScroll`;
   - evita scroll lateral quando a grade cabe no painel;
@@ -191,6 +209,14 @@ Fechar o recorte tecnico da superficie operacional de partida, incluindo:
   - seletor de jogador para filtro da timeline;
 - `MatchMomentumEventPopover`
   - detalhe curto do lance ao tocar em marcador da timeline.
+- `TeamMatchHalftimeSummaryScreen`
+  - tela de intervalo e, futuramente, de resumo final;
+  - mostra placar, gols agrupados por atleta/time, estatisticas disponiveis e `Ritmo do jogo`;
+  - omite metricas sem dado util em vez de exibir ausencia de preenchimento.
+- `MatchLivePlayerActionRadialMenu`
+  - overlay radial ancorado no atleta em quadra;
+  - evita acoplamento dentro de `CourtPlayerToken`;
+  - calcula direcao dos botoes conforme posicao do atleta.
 
 ## Hooks e metodos reaproveitados
 
@@ -225,6 +251,26 @@ Fechar o recorte tecnico da superficie operacional de partida, incluindo:
   - executa o fluxo rapido de `person + player` para avulso;
 - `MatchOperationService`
   - servico de aplicacao para comandos operacionais da superficie.
+
+## Contrato visual de quadra configuravel
+
+- A quadra pode receber cores vindas do cadastro da quadra no banco.
+- Enquanto nao houver registro de quadra, ou quando a quadra nao tiver cores configuradas, o app deve usar `DEFAULT_COURT_ARTWORK_COLORS`.
+- Arquivo default atual:
+
+```text
+apps/mobile/src/components/court/courtArtworkColors.ts
+```
+
+- Chaves aceitas pelo componente:
+  - `surface`: base principal da quadra;
+  - `area`: areas;
+  - `centerCircle`: circulo central;
+  - `line`: linhas de marcacao;
+  - `outerSurface`: area externa/container da quadra.
+- Os SVGs gerados em `quadraSvgXml.ts` recebem `data-court-role` por elemento.
+- O script gerador `scripts/inline-court-svg-styles.js` deve ser usado quando os SVGs fonte forem alterados.
+- `PerspectiveCourt` deve receber o merge entre dados do banco e default, nunca valores soltos hardcoded na tela.
 
 ## Regra de entrada de avulso na superfície
 

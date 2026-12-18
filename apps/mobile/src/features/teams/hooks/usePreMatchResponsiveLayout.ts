@@ -22,6 +22,7 @@ type PreMatchResponsiveSizing = {
   benchContainerHeight: number;
   benchPaddingHorizontal: number;
   bottomActionHeight: number;
+  courtBadgeFontSize?: number;
   courtBadgeSize: number;
   courtTokenSize: number;
   courtVerticalPadding: number;

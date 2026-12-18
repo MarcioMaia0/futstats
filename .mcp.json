@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "supabase-futstats": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=vjivzajsnbhunnbacrgh&read_only=true&features=database,debugging,docs"
+    },
+    "supabase-futstats-write": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=vjivzajsnbhunnbacrgh&features=database,functions,debugging,docs"
+    }
+  }
+}

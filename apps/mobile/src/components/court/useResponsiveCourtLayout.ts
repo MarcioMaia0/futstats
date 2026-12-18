@@ -7,6 +7,7 @@ export type ResponsiveCourtDeviceClass = 'phone' | 'compactTablet' | 'tablet';
 export type ResponsiveCourtScreenOrientation = 'portrait' | 'landscape';
 
 export type ResponsiveCourtTokenSizing = {
+  courtBadgeFontSize?: number;
   courtBadgeSize: number;
   courtTokenSize: number;
 };
@@ -51,35 +52,42 @@ const TOKEN_SIZING: Record<
 > = {
   compactTablet: {
     landscape: {
-      horizontal: { courtBadgeSize: 16, courtTokenSize: 46 },
-      vertical: { courtBadgeSize: 16, courtTokenSize: 44 },
+      horizontal: withCourtBadgeFontSize({ courtBadgeSize: 16, courtTokenSize: 46 }),
+      vertical: withCourtBadgeFontSize({ courtBadgeSize: 16, courtTokenSize: 44 }),
     },
     portrait: {
-      horizontal: { courtBadgeSize: 17, courtTokenSize: 48 },
-      vertical: { courtBadgeSize: 17, courtTokenSize: 48 },
+      horizontal: withCourtBadgeFontSize({ courtBadgeSize: 17, courtTokenSize: 48 }),
+      vertical: withCourtBadgeFontSize({ courtBadgeSize: 17, courtTokenSize: 48 }),
     },
   },
   phone: {
     landscape: {
-      horizontal: { courtBadgeSize: 20, courtTokenSize: 60 },
-      vertical: { courtBadgeSize: 15, courtTokenSize: 44 },
+      horizontal: withCourtBadgeFontSize({ courtBadgeSize: 20, courtTokenSize: 60 }),
+      vertical: withCourtBadgeFontSize({ courtBadgeSize: 15, courtTokenSize: 44 }),
     },
     portrait: {
-      horizontal: { courtBadgeSize: 17, courtTokenSize: 48 },
-      vertical: { courtBadgeSize: 18, courtTokenSize: 54 },
+      horizontal: withCourtBadgeFontSize({ courtBadgeSize: 17, courtTokenSize: 48 }),
+      vertical: withCourtBadgeFontSize({ courtBadgeSize: 18, courtTokenSize: 54 }),
     },
   },
   tablet: {
     landscape: {
-      horizontal: { courtBadgeSize: 20, courtTokenSize: 70 },
-      vertical: { courtBadgeSize: 20, courtTokenSize: 60 },
+      horizontal: withCourtBadgeFontSize({ courtBadgeSize: 20, courtTokenSize: 70 }),
+      vertical: withCourtBadgeFontSize({ courtBadgeSize: 20, courtTokenSize: 60 }),
     },
     portrait: {
-      horizontal: { courtBadgeSize: 20, courtTokenSize: 60 },
-      vertical: { courtBadgeSize: 20, courtTokenSize: 60 },
+      horizontal: withCourtBadgeFontSize({ courtBadgeSize: 20, courtTokenSize: 60 }),
+      vertical: withCourtBadgeFontSize({ courtBadgeSize: 20, courtTokenSize: 60 }),
     },
   },
 };
+
+function withCourtBadgeFontSize(sizing: Omit<ResponsiveCourtTokenSizing, 'courtBadgeFontSize'>): ResponsiveCourtTokenSizing {
+  return {
+    ...sizing,
+    courtBadgeFontSize: Math.round(sizing.courtBadgeSize * 0.75),
+  };
+}
 
 export function useResponsiveCourtLayout(options: UseResponsiveCourtLayoutOptions = {}): ResponsiveCourtLayout {
   const { height, width } = useWindowDimensions();

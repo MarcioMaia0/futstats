@@ -1,14 +1,23 @@
 const fs = require('fs');
 const path = require('path');
 
-// One-time converter for court SVGs exported with internal CSS classes.
-// It inlines .cls-* rules as SVG attributes and adds data-hook identifiers so
-// the assets can be rendered by react-native-svg/SvgXml without relying on CSS.
+// Converter for court SVGs exported with internal CSS classes.
+// It generates XML strings with inline attributes and semantic data-court-role
+// markers so react-native-svg/SvgXml can render and recolor the artwork.
 const basePath = path.join('apps', 'mobile', 'src', 'assets', 'quadras');
 const files = [
   ['vertical', 'quadra-vertical.svg'],
   ['horizontal', 'quadra-horizontal.svg'],
+  ['goal3d', 'gol-3D-limp.svg'],
 ];
+
+const colorRoles = new Map([
+  ['#001e5f', 'surface'],
+  ['#ee1400', 'area'],
+  ['#00c93a', 'center-circle'],
+  ['#d5d5d5', 'line'],
+  ['#7e7e7e', 'outer-surface'],
+]);
 
 function parseCss(css) {
   const classes = {};
@@ -68,6 +77,8 @@ function inlineSvgStyles(prefix, fileName) {
         Object.assign(mergedAttributes, classes[className] || {});
       });
 
+      const role = resolveCourtRole(mergedAttributes.fill);
+
       const inlineAttributes = Object.entries(mergedAttributes)
         .map(([property, value]) => ` ${property}="${escapeAttribute(value)}"`)
         .join('');
@@ -78,24 +89,41 @@ function inlineSvgStyles(prefix, fileName) {
       const hookAttribute = existingAttributes.includes('data-hook=')
         ? ''
         : ` data-hook="quadra-${prefix}-${tag}-${hookKey}-${String(counters[hookKey]).padStart(3, '0')}"`;
+      const roleAttribute = role ? ` data-court-role="${role}"` : '';
 
-      return `<${tag}${before}${inlineAttributes}${hookAttribute}${after}${selfClose}>`;
+      return `<${tag}${before}${inlineAttributes}${hookAttribute}${roleAttribute}${after}${selfClose}>`;
     },
   );
 
-  fs.writeFileSync(filePath, xml);
+  return xml;
 }
 
-files.forEach(([prefix, fileName]) => inlineSvgStyles(prefix, fileName));
+function resolveCourtRole(fill) {
+  if (!fill) {
+    return null;
+  }
 
-const verticalSvg = fs.readFileSync(path.join(basePath, 'quadra-vertical.svg'), 'utf8');
-const horizontalSvg = fs.readFileSync(path.join(basePath, 'quadra-horizontal.svg'), 'utf8');
+  return colorRoles.get(fill.trim().toLowerCase()) || null;
+}
+
+function toExportName(prefix) {
+  if (prefix === 'horizontal') {
+    return 'quadraHorizontalSvg';
+  }
+
+  if (prefix === 'vertical') {
+    return 'quadraVerticalSvg';
+  }
+
+  return 'goal3dSvg';
+}
+
 const generatedOutput = [
-  '/* Generated from quadra-vertical.svg and quadra-horizontal.svg. Edit the SVG source files and regenerate this file when the court artwork changes. */',
-  `export const quadraVerticalSvg = ${JSON.stringify(verticalSvg)};`,
-  '',
-  `export const quadraHorizontalSvg = ${JSON.stringify(horizontalSvg)};`,
-  '',
+  '/* Generated from quadra-vertical.svg, quadra-horizontal.svg and gol-3D-limp.svg. Edit the SVG source files and regenerate this file when the court artwork changes. */',
+  ...files.flatMap(([prefix, fileName]) => [
+    `export const ${toExportName(prefix)} = ${JSON.stringify(inlineSvgStyles(prefix, fileName))};`,
+    '',
+  ]),
 ].join('\n');
 
 fs.writeFileSync(path.join(basePath, 'quadraSvgXml.ts'), generatedOutput);

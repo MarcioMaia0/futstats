@@ -3,6 +3,8 @@ import { useMemo, useRef, useState, type RefObject } from 'react';
 import { Image, Modal, PanResponder, Pressable, SafeAreaView, ScrollView, Text, View, type GestureResponderEvent, type ViewStyle } from 'react-native';
 
 import { PerspectiveCourt, type PerspectiveCourtPlayer } from '../../../components/court/PerspectiveCourt';
+import { CourtPlayerTokenVisual, type CourtPlayerTokenVisualSizing } from '../../../components/court/CourtPlayerToken';
+import { resolveCourtArtworkColors } from '../../../components/court/courtArtworkColors';
 import {
   getCourtQuadrant,
   isPointInsideBounds,
@@ -71,6 +73,7 @@ type CourtPlayerPlacement = {
 };
 
 type DragPreview = {
+  isGoalkeeper: boolean;
   player: TeamPreMatchLineupPlayer;
   x: number;
   y: number;
@@ -116,6 +119,7 @@ export function TeamPreMatchLineupScreen({
   const courtDropRef = useRef<View>(null);
   const responsiveLayout = usePreMatchResponsiveLayout({ courtOrientationOverride: tabletCourtOrientationOverride });
   const courtOrientation: CourtOrientation = responsiveLayout.court.orientation;
+  const courtTokenVisualSizing = resolvePreMatchCourtTokenVisualSizing(responsiveLayout.sizing);
   const playersById = useMemo(() => new Map(players.map((player) => [player.memberId, player])), [players]);
   const benchPlayers = useMemo(() => players.filter((player) => !placedPlayers[player.memberId]), [placedPlayers, players]);
   const courtPlayers = useMemo(() => buildCourtPlayers(players, placedPlayers, confirmedGoalkeeperId), [confirmedGoalkeeperId, placedPlayers, players]);
@@ -164,7 +168,7 @@ export function TeamPreMatchLineupScreen({
       return;
     }
 
-    setDragPreview({ player, x: screenPoint.x, y: screenPoint.y });
+    setDragPreview({ isGoalkeeper: playerId === confirmedGoalkeeperId, player, x: screenPoint.x, y: screenPoint.y });
     setDraggingPlayerId(playerId);
   }
 
@@ -175,7 +179,7 @@ export function TeamPreMatchLineupScreen({
       return;
     }
 
-    setDragPreview({ player, x: screenPoint.x, y: screenPoint.y });
+    setDragPreview({ isGoalkeeper: playerId === confirmedGoalkeeperId, player, x: screenPoint.x, y: screenPoint.y });
     setDraggingPlayerId(playerId);
   }
 
@@ -186,7 +190,7 @@ export function TeamPreMatchLineupScreen({
           courtBounds: courtBoundsRef.current,
           orientation: courtOrientation,
           screenPoint,
-          tokenSize: responsiveLayout.sizing.courtTokenSize,
+          tokenSize: courtTokenVisualSizing.tokenSize,
         })
       : null;
 
@@ -334,7 +338,7 @@ export function TeamPreMatchLineupScreen({
           theme={theme}
         />
       )}
-      {dragPreview ? <LineupDragPreview preview={dragPreview} theme={theme} tokenSize={responsiveLayout.sizing.courtTokenSize} /> : null}
+      {dragPreview ? <LineupDragPreview preview={dragPreview} sizing={courtTokenVisualSizing} theme={theme} /> : null}
       <GoalkeeperSelectionModal
         candidate={goalkeeperModalCandidate}
         mode={goalkeeperModalMode}
@@ -385,6 +389,7 @@ function TabletLineupLayout({
   theme: TeamExperienceTheme;
 }) {
   const { sizing } = responsiveLayout;
+  const courtTokenVisualSizing = resolvePreMatchCourtTokenVisualSizing(sizing);
   // const responsiveLayout = usePreMatchResponsiveLayout();
   
   return (
@@ -466,7 +471,9 @@ function TabletLineupLayout({
             style={{ height: responsiveLayout.court.height, width: responsiveLayout.court.width }}
           >
             <PerspectiveCourt
-              badgeSize={sizing.courtBadgeSize}
+              badgeFontSize={courtTokenVisualSizing.badgeFontSize}
+              badgeSize={courtTokenVisualSizing.badgeSize}
+              courtColors={resolveCourtArtworkColors()}
               hiddenPlayerId={interactions.draggingPlayerId}
               hookId="team-pre-match-lineup-court"
               onPlayerDragEnd={interactions.onPlayerDragEnd}
@@ -476,7 +483,7 @@ function TabletLineupLayout({
               players={courtPlayers}
               style={{ height: '100%', width: '100%' }}
               theme={theme}
-              tokenSize={ sizing.courtTokenSize }
+              tokenSize={courtTokenVisualSizing.tokenSize}
             />
           </View>
         </View>
@@ -548,6 +555,7 @@ function PortraitLineupLayout({
   theme: TeamExperienceTheme;
 }) {
   const { sizing } = responsiveLayout;
+  const courtTokenVisualSizing = resolvePreMatchCourtTokenVisualSizing(sizing);
 
   return (
     <View className="flex-1" {...hookProps('team-pre-match-lineup-container-portrait')}>
@@ -614,7 +622,9 @@ function PortraitLineupLayout({
           style={{ height: responsiveLayout.court.height, width: responsiveLayout.court.width }}
         >
           <PerspectiveCourt
-            badgeSize={sizing.courtBadgeSize}
+            badgeFontSize={courtTokenVisualSizing.badgeFontSize}
+            badgeSize={courtTokenVisualSizing.badgeSize}
+            courtColors={resolveCourtArtworkColors()}
             hiddenPlayerId={interactions.draggingPlayerId}
             hookId="team-pre-match-lineup-court"
             onPlayerDragEnd={interactions.onPlayerDragEnd}
@@ -624,7 +634,7 @@ function PortraitLineupLayout({
             players={courtPlayers}
             style={{ height: '100%', width: '100%' }}
             theme={theme}
-            tokenSize={sizing.courtTokenSize}
+            tokenSize={courtTokenVisualSizing.tokenSize}
           />
         </View>
       </View>
@@ -692,6 +702,7 @@ function LandscapeLineupLayout({
   theme: TeamExperienceTheme;
 }) {
   const { sizing } = responsiveLayout;
+  const courtTokenVisualSizing = resolvePreMatchCourtTokenVisualSizing(sizing);
 
   return (
     <View className="flex-1 flex-row" {...hookProps('team-pre-match-lineup-container-landscape')}>
@@ -727,7 +738,9 @@ function LandscapeLineupLayout({
             style={{ height: responsiveLayout.court.height, width: responsiveLayout.court.width }}
           >
             <PerspectiveCourt
-              badgeSize={sizing.courtBadgeSize}
+              badgeFontSize={courtTokenVisualSizing.badgeFontSize}
+              badgeSize={courtTokenVisualSizing.badgeSize}
+              courtColors={resolveCourtArtworkColors()}
               hiddenPlayerId={interactions.draggingPlayerId}
               hookId="team-pre-match-lineup-court"
               onPlayerDragEnd={interactions.onPlayerDragEnd}
@@ -737,7 +750,7 @@ function LandscapeLineupLayout({
               players={courtPlayers}
               style={{ height: '100%', width: '100%' }}
               theme={theme}
-              tokenSize={sizing.courtTokenSize}
+              tokenSize={courtTokenVisualSizing.tokenSize}
             />
           </View>
         </View>
@@ -1268,55 +1281,38 @@ function FixedContinueButton({
 
 function LineupDragPreview({
   preview,
+  sizing,
   theme,
-  tokenSize,
 }: {
   preview: DragPreview;
+  sizing: CourtPlayerTokenVisualSizing;
   theme: TeamExperienceTheme;
-  tokenSize: number;
 }) {
   return (
     <View
       pointerEvents="none"
       className="absolute z-50 items-center justify-center"
       style={{
-        height: tokenSize,
-        left: preview.x - tokenSize / 2,
-        top: preview.y - tokenSize / 2,
-        width: tokenSize,
+        height: sizing.tokenSize,
+        left: preview.x - sizing.tokenSize / 2,
+        top: preview.y - sizing.tokenSize / 2,
+        width: sizing.tokenSize,
       }}
       {...hookProps('team-pre-match-lineup-drag-preview')}
     >
-      <View
-        className="items-center justify-center overflow-hidden rounded-full"
-        style={{
-          backgroundColor: theme.surfaceCard,
-          borderColor: theme.accentPrimary,
-          borderWidth: 3,
-          boxShadow: '0px 6px 10px rgba(0, 0, 0, 0.35)',
-          height: tokenSize,
-          width: tokenSize,
-        } as ViewStyle}
-      >
-        <Image
-          resizeMode="cover"
-          source={preview.player.avatarUrl ? { uri: preview.player.avatarUrl } : fallbackPlayerAthleteImage}
-          style={{ height: '100%', width: '100%' }}
-        />
-      </View>
-      <View
-        className="absolute bottom-0 items-center justify-center rounded-full border"
-        style={{
-          backgroundColor: theme.accentPrimary,
-          borderColor: theme.surfaceBase,
-          height: Math.max(16, tokenSize * 0.34),
-          width: Math.max(16, tokenSize * 0.34),
+      <CourtPlayerTokenVisual
+        badgeFontSize={sizing.badgeFontSize}
+        badgeSize={sizing.badgeSize}
+        player={{
+          avatarUrl: preview.player.avatarUrl,
+          id: preview.player.memberId,
+          isGoalkeeper: preview.isGoalkeeper,
+          label: String(preview.player.jerseyNumber),
+          name: preview.player.displayName,
         }}
-      >
-        <Text className="text-center text-xs font-bold leading-4" style={{ color: theme.accentOnPrimary }}>
-          {preview.player.jerseyNumber}
-        </Text>
-      </View>
+        theme={theme}
+        tokenSize={sizing.tokenSize}
+      />
     </View>
   );
 }
@@ -1410,6 +1406,14 @@ function getDefaultGoalkeeperPlacement(): CourtPlayerPlacement {
   return {
     ...point,
     quadrant: getCourtQuadrant({ x: point.courtX, y: point.courtY }),
+  };
+}
+
+function resolvePreMatchCourtTokenVisualSizing(sizing: PreMatchResponsiveLayout['sizing']): CourtPlayerTokenVisualSizing {
+  return {
+    badgeFontSize: sizing.courtBadgeFontSize ?? Math.round(sizing.courtBadgeSize * 0.75),
+    badgeSize: sizing.courtBadgeSize,
+    tokenSize: sizing.courtTokenSize,
   };
 }
 

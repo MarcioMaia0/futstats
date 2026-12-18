@@ -1,15 +1,33 @@
 import { Ionicons } from '@expo/vector-icons';
-import type { ComponentProps, ReactNode } from 'react';
-import { useEffect, useMemo, useState } from 'react';
-import { Pressable, SafeAreaView, ScrollView, Text, View, type LayoutChangeEvent } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
+import type { ComponentProps, ReactNode, RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Modal,
+  PanResponder,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  Text,
+  View,
+  type GestureResponderEvent,
+  type LayoutChangeEvent,
+  type ViewStyle,
+} from 'react-native';
 
 import { PerspectiveCourt, type PerspectiveCourtPlayer } from '../../../components/court/PerspectiveCourt';
-import { getCourtQuadrant, type CourtOrientation } from '../../../components/court/courtPerspective';
+import { CourtPlayerTokenVisual, type CourtPlayerTokenVisualSizing } from '../../../components/court/CourtPlayerToken';
+import { MatchEventIcon, type MatchEventIconName } from '../../../components/icons/matchEvents';
+import { resolveCourtArtworkColors } from '../../../components/court/courtArtworkColors';
+import {
+  getCourtQuadrant,
+  isPointInsideBounds,
+  screenPointToCourtPoint,
+  type CourtOrientation,
+  type CourtPoint,
+} from '../../../components/court/courtPerspective';
 import { resolveResponsiveCourtSize, resolveResponsiveCourtTokenSizing, useResponsiveCourtLayout } from '../../../components/court/useResponsiveCourtLayout';
 import { DiagonalBand } from '../../../components/layout/DiagonalBand';
 import { AngledImage } from '../../../components/media/AngledImage';
-import { MatchEventIcon, type MatchEventIconName } from '../../../components/icons/matchEvents';
 import {
   buildDevMatchLiveMomentumArea,
   buildDevMatchLiveMomentumPoints,
@@ -17,7 +35,6 @@ import {
   DEV_MATCH_LIVE_OPPONENT_PLAYERS,
   type DevMatchLiveMatchEvent,
   type DevMatchLiveMomentumAreaPoint,
-  type DevMatchLiveMomentumEventType,
   type DevMatchLiveMomentumPoint,
 } from '../../../config/devMatchLiveEvents';
 import { DEV_MATCH_LIVE_SHORTCUT, type DevMatchLiveReservePlayer } from '../../../config/devMatchLiveShortcut';
@@ -25,9 +42,26 @@ import { supabase } from '../../../lib/supabase';
 import type { TeamExperienceThemeOverrides, UserThemePreferenceKey } from '../../../theme/teamExperienceTheme';
 import { resolveTeamExperienceTheme } from '../../../theme/teamExperienceTheme';
 import { PreMatchPlayerFrameCard } from '../components/prematch/PreMatchPlayerFrameCard';
+import { MatchMomentumTimelinePreview } from '../components/matchLive/MatchMomentumTimelinePreview';
 import { hookProps } from '../components/profile/teamProfileUtils';
-import { fetchMatchLineup, fetchMatchLiveEvents, seedMatchLiveEvents, type MatchLineup, type MatchLineupPlayer } from '../services/teamMatchOperationService';
+import {
+  applyMatchOperationCommand,
+  fetchMatchLineup,
+  fetchMatchLiveEvents,
+  seedMatchLiveEvents,
+  type MatchLineup,
+  type MatchLineupPlayer,
+  type MatchOperationCommand,
+} from '../services/teamMatchOperationService';
 import type { TeamSummary } from '../services/teamService';
+import { TeamMatchHalftimeSummaryScreen } from './TeamMatchHalftimeSummaryScreen';
+import {
+  buildMatchPeriodSummary,
+  buildMatchSummaryPlayerIndex,
+  formatMatchClockLabel,
+  isGoalEvent,
+  resolveCommittedFoulSide,
+} from '../utils/matchPeriodSummary';
 
 type TeamMatchLiveScreenProps = {
   initialLineup?: MatchLineup | null;
@@ -67,6 +101,16 @@ type MatchLiveSizing = {
 type MatchLiveLayoutMode = 'phonePortrait' | 'phoneLandscape' | 'tabletPortrait' | 'tabletLandscape';
 type MatchLiveContextTab = 'reserves' | 'momentum';
 type MatchLiveBenchLayoutMode = 'wrappedRows' | 'horizontalScroll' | 'verticalScroll';
+type MatchLivePeriodPhase = DevMatchLiveMatchEvent['period_phase'];
+type MatchLiveOperationPhase =
+  | 'READY_TO_START'
+  | 'FIRST_HALF_LIVE'
+  | 'FIRST_HALF_PAUSED'
+  | 'HALFTIME'
+  | 'SECOND_HALF_LIVE'
+  | 'SECOND_HALF_PAUSED'
+  | 'COMPLETED'
+  | 'CANCELLED';
 
 type MatchLiveBenchLayout = {
   cardGap: number;
@@ -78,22 +122,81 @@ type MatchLiveBenchLayout = {
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
-const MOMENTUM_FILTERS: Array<{ icon: MatchEventIconName; label: string; value: DevMatchLiveMomentumEventType }> = [
-  { icon: 'all', label: 'Todos', value: 'ALL' },
-  { icon: 'shot', label: 'Chutes', value: 'SHOTS' },
-  { icon: 'goal', label: 'Gols', value: 'GOALS' },
-  { icon: 'foul', label: 'Faltas', value: 'FOULS' },
-  { icon: 'save', label: 'Defesas', value: 'SAVES' },
-  { icon: 'dribble', label: 'Dribles', value: 'DRIBBLES' },
-];
-const MOMENTUM_WINDOWS = [5, 10, 15] as const;
-type MomentumWindowMinutes = typeof MOMENTUM_WINDOWS[number];
+type LayoutBounds = {
+  height: number;
+  width: number;
+  x: number;
+  y: number;
+};
+
+type MatchLiveCourtPlacement = {
+  courtX: number;
+  courtY: number;
+  quadrant: string;
+};
+
+type MatchLiveRosterPlayer = {
+  avatarUrl: string | null;
+  displayName: string;
+  isGoalkeeper: boolean;
+  jerseyNumber: number | null;
+  memberId: string;
+  positionLabels: string[];
+};
+
+type MatchLiveDragPreviewState = {
+  player: MatchLiveRosterPlayer;
+  x: number;
+  y: number;
+};
+
+type MatchLiveDragInteractions = {
+  benchDropRef: RefObject<View | null>;
+  courtDropRef: RefObject<View | null>;
+  draggingPlayerId: string | null;
+  onBenchLayout: () => void;
+  onCourtLayout: () => void;
+  onPlayerDragEnd: (playerId: string, screenPoint: CourtPoint) => void;
+  onPlayerDragMove: (playerId: string, screenPoint: CourtPoint) => void;
+  onPlayerDragStart: (playerId: string, screenPoint: CourtPoint) => void;
+  onPlayerPress: (playerId: string, anchorPoint: CourtPoint) => void;
+};
+
+type MatchLivePlayerActionMenuLevel = 'root' | 'attack';
+
+type MatchLivePlayerActionMenuState = {
+  anchorPoint: CourtPoint;
+  level: MatchLivePlayerActionMenuLevel;
+  playerId: string;
+};
+
+type MatchLivePlayerActionId =
+  | 'attack'
+  | 'defense'
+  | 'substitution'
+  | 'shot'
+  | 'dribble'
+  | 'foul'
+  | 'pass';
+
+type MatchLivePlayerActionItem = {
+  icon: MatchEventIconName;
+  id: MatchLivePlayerActionId;
+  label: string;
+};
+
 const APP_DIAGONAL_ANGLE = 9;
 const LIVE_SCORE_BOTTOM_BACKGROUND = '#3A3A3A';
 const LIVE_SCORE_DIAGONAL_WIDTH = 14;
 const LIVE_SCORE_CELL_DIRECTION = 'in' as const;
 const MATCH_LIVE_HORIZONTAL_COURT_ASPECT_RATIO = 641 / 276.6;
 const MATCH_LIVE_VERTICAL_COURT_ASPECT_RATIO = 376.48 / 422.1;
+const webDragLockStyle = {
+  overscrollBehavior: 'contain',
+  touchAction: 'none',
+  userSelect: 'none',
+  WebkitUserSelect: 'none',
+} as unknown as ViewStyle;
 
 type HydratedLivePlayer = {
   avatarUrl: string | null;
@@ -167,13 +270,21 @@ type MatchLiveLayoutProps = {
   activeContextTab: MatchLiveContextTab;
   court: ReturnType<typeof resolveResponsiveCourtSize>;
   courtOrientation: CourtOrientation;
-  courtTokenSizing: ReturnType<typeof resolveResponsiveCourtTokenSizing>;
+  courtTokenVisualSizing: CourtPlayerTokenVisualSizing;
+  dragInteractions: MatchLiveDragInteractions;
+  graphPeriodPhase: MatchLivePeriodPhase;
+  hasSecondHalfContext: boolean;
   opponentCrestUrl: string | null;
   opponentName: string;
   onContextTabChange: (tab: MatchLiveContextTab) => void;
+  onClockPress: () => void;
+  onGraphPeriodChange: (periodPhase: MatchLivePeriodPhase) => void;
   onToggleCourtOrientation: () => void;
   momentumAreaPoints: DevMatchLiveMomentumAreaPoint[];
   momentumPoints: DevMatchLiveMomentumPoint[];
+  operationPhase: MatchLiveOperationPhase | null;
+  onPlayerActionSelect: (actionId: MatchLivePlayerActionId) => void;
+  playerActionMenu: MatchLivePlayerActionMenuState | null;
   reserves: DevMatchLiveReservePlayer[];
   score: MatchLiveScoreState;
   sizing: MatchLiveSizing;
@@ -192,10 +303,26 @@ export function TeamMatchLiveScreen({
   const theme = resolveTeamExperienceTheme({ overrides: themeOverrides, priority: 'team-overrides-app' });
   const layout = useResponsiveCourtLayout();
   const [activeContextTab, setActiveContextTab] = useState<MatchLiveContextTab>('momentum');
+  const [activeGraphPeriodPhase, setActiveGraphPeriodPhase] = useState<MatchLivePeriodPhase>('FIRST_HALF');
+  const [clockControlVisible, setClockControlVisible] = useState(false);
+  const [confirmationCommand, setConfirmationCommand] = useState<MatchOperationCommand | null>(null);
+  const [localClockSecond, setLocalClockSecond] = useState(0);
+  const [operationPhaseOverride, setOperationPhaseOverride] = useState<MatchLiveOperationPhase | null>(null);
+  const [operationCommandError, setOperationCommandError] = useState<string | null>(null);
+  const [pendingOperationCommand, setPendingOperationCommand] = useState<MatchOperationCommand | null>(null);
+  const [isSecondHalfStartModalVisible, setIsSecondHalfStartModalVisible] = useState(false);
   const [matchLineup, setMatchLineup] = useState<MatchLineup | null>(initialLineup);
   const [matchEvents, setMatchEvents] = useState<DevMatchLiveMatchEvent[]>([]);
   const [tabletCourtOrientationOverride, setTabletCourtOrientationOverride] = useState<CourtOrientation | null>(null);
   const [hydratedPlayersByMemberId, setHydratedPlayersByMemberId] = useState<Map<string, HydratedLivePlayer>>(new Map());
+  const [liveCourtPlacements, setLiveCourtPlacements] = useState<Record<string, MatchLiveCourtPlacement>>({});
+  const [dragPreview, setDragPreview] = useState<MatchLiveDragPreviewState | null>(null);
+  const [draggingPlayerId, setDraggingPlayerId] = useState<string | null>(null);
+  const [playerActionMenu, setPlayerActionMenu] = useState<MatchLivePlayerActionMenuState | null>(null);
+  const benchDropRef = useRef<View | null>(null);
+  const courtDropRef = useRef<View | null>(null);
+  const benchBoundsRef = useRef<LayoutBounds | null>(null);
+  const courtBoundsRef = useRef<LayoutBounds | null>(null);
   const courtOrientation: CourtOrientation = layout.isTabletLike
     ? tabletCourtOrientationOverride ?? 'horizontal'
     : layout.courtOrientation;
@@ -208,6 +335,7 @@ export function TeamMatchLiveScreen({
     [courtOrientation, layout.deviceClass, layout.orientation],
   );
   const sizing = resolveMatchLiveSizing(layout.width, layout.height, layout.isLandscape, layout.isTabletLike, courtOrientation);
+  const courtTokenVisualSizing = resolveMatchLiveCourtTokenVisualSizing(courtTokenSizing, sizing.layoutMode, courtOrientation);
   const courtAvailableWidth = Math.max(220, sizing.courtPanelWidth - sizing.courtPaddingHorizontal * 2);
   const court = useMemo(
     () => resolveResponsiveCourtSize({
@@ -220,11 +348,26 @@ export function TeamMatchLiveScreen({
     [courtAvailableWidth, courtOrientation, sizing.courtSectionHeight],
   );
   const activeLineup = matchId && matchLineup?.match.id === matchId ? matchLineup : null;
+  const operationPhase = operationPhaseOverride ?? normalizeMatchOperationPhase(activeLineup?.match.operation_phase ?? null);
+  const currentPeriodPhase = resolveCurrentMatchPeriodPhase(operationPhase, matchEvents);
+  const hasSecondHalfContext = hasMatchSecondHalfContext(operationPhase, matchEvents);
+  const graphPeriodPhase = hasSecondHalfContext ? activeGraphPeriodPhase : currentPeriodPhase;
+  const graphEvents = useMemo(
+    () => matchEvents.filter((event) => event.period_phase === graphPeriodPhase),
+    [graphPeriodPhase, matchEvents],
+  );
+  const graphClockSecond = graphPeriodPhase === currentPeriodPhase
+    ? localClockSecond
+    : resolveMatchCurrentClockSecond(graphEvents);
   const teamName = team.name || DEV_MATCH_LIVE_SHORTCUT.teamNameFallback;
   const opponentName = activeLineup?.opponentSummary.name ?? (matchId ? 'Adversario' : DEV_MATCH_LIVE_SHORTCUT.opponent.shortName);
   const opponentCrestUrl = activeLineup?.opponentSummary.crestUrl ?? (matchId ? null : DEV_MATCH_LIVE_SHORTCUT.opponent.crestUrl);
-  const score = activeLineup ? buildMatchLiveScoreState(activeLineup, matchEvents) : matchId ? buildPendingMatchLiveScoreState(matchEvents) : DEV_MATCH_LIVE_SHORTCUT.match;
-  const starters = useMemo(
+  const score = activeLineup
+    ? buildMatchLiveScoreState(activeLineup, matchEvents, operationPhase, localClockSecond)
+    : matchId
+      ? buildPendingMatchLiveScoreState(matchEvents, operationPhase, localClockSecond)
+      : DEV_MATCH_LIVE_SHORTCUT.match;
+  const sourceStarters = useMemo(
     () => {
       if (activeLineup) {
         return buildLiveCourtPlayersFromLineup(activeLineup.relatedPlayers);
@@ -234,7 +377,7 @@ export function TeamMatchLiveScreen({
     },
     [activeLineup, hydratedPlayersByMemberId, matchId],
   );
-  const reserves = useMemo(
+  const sourceReserves = useMemo(
     () => {
       if (activeLineup) {
         return buildLiveReservePlayersFromLineup(activeLineup.relatedPlayers);
@@ -244,6 +387,29 @@ export function TeamMatchLiveScreen({
     },
     [activeLineup, hydratedPlayersByMemberId, matchId],
   );
+  const liveRosterPlayers = useMemo(
+    () => buildMatchLiveRosterPlayers(sourceStarters, sourceReserves),
+    [sourceReserves, sourceStarters],
+  );
+  const liveRosterPlayersById = useMemo(
+    () => new Map(liveRosterPlayers.map((player) => [player.memberId, player])),
+    [liveRosterPlayers],
+  );
+  const liveRosterSeedKey = useMemo(
+    () => [
+      ...sourceStarters.map((player) => `${player.id}:${player.courtX}:${player.courtY}:${player.isGoalkeeper ? 'G' : 'P'}`),
+      ...sourceReserves.map((player) => player.memberId),
+    ].join('|'),
+    [sourceReserves, sourceStarters],
+  );
+  const starters = useMemo(
+    () => buildMatchLiveCourtPlayers(liveRosterPlayers, liveCourtPlacements),
+    [liveCourtPlacements, liveRosterPlayers],
+  );
+  const reserves = useMemo(
+    () => buildMatchLiveReservePlayers(liveRosterPlayers, liveCourtPlacements),
+    [liveCourtPlacements, liveRosterPlayers],
+  );
   const momentumPoints = useMemo(
     () => {
       if (!matchId) {
@@ -251,11 +417,11 @@ export function TeamMatchLiveScreen({
       }
 
       return buildDevMatchLiveMomentumPoints({
-        currentClockSecond: resolveMatchCurrentClockSecond(matchEvents),
-        events: matchEvents,
-      });
+          currentClockSecond: graphClockSecond,
+          events: graphEvents,
+        });
     },
-    [matchEvents, matchId],
+    [graphClockSecond, graphEvents, matchId],
   );
   const momentumAreaPoints = useMemo(
     () => {
@@ -264,23 +430,50 @@ export function TeamMatchLiveScreen({
       }
 
       return buildDevMatchLiveMomentumArea({
-        currentClockSecond: resolveMatchCurrentClockSecond(matchEvents),
-        events: matchEvents,
+        currentClockSecond: graphClockSecond,
+        events: graphEvents,
       });
     },
-    [matchEvents, matchId],
+    [graphClockSecond, graphEvents, matchId],
   );
+  const summaryPlayerIndex = useMemo(
+    () => buildMatchSummaryPlayerIndex(activeLineup?.relatedPlayers ?? []),
+    [activeLineup?.relatedPlayers],
+  );
+  const firstHalfSummary = useMemo(
+    () => buildMatchPeriodSummary(matchEvents, 'FIRST_HALF', summaryPlayerIndex),
+    [matchEvents, summaryPlayerIndex],
+  );
+  const shouldShowHalftimeSummary = operationPhase === 'HALFTIME' && !isSecondHalfStartModalVisible;
   const layoutProps: MatchLiveLayoutProps = {
     activeContextTab,
     court,
     courtOrientation,
-    courtTokenSizing,
+    courtTokenVisualSizing,
+    dragInteractions: {
+      benchDropRef,
+      courtDropRef,
+      draggingPlayerId,
+      onBenchLayout: measureBenchBounds,
+      onCourtLayout: measureCourtBounds,
+      onPlayerDragEnd: handlePlayerDragEnd,
+      onPlayerDragMove: handlePlayerDragMove,
+      onPlayerDragStart: handlePlayerDragStart,
+      onPlayerPress: handlePlayerPress,
+    },
+    graphPeriodPhase,
+    hasSecondHalfContext,
     momentumAreaPoints,
     momentumPoints,
+    operationPhase,
     opponentCrestUrl,
     opponentName,
+    onClockPress: () => setClockControlVisible(true),
     onContextTabChange: setActiveContextTab,
+    onGraphPeriodChange: setActiveGraphPeriodPhase,
+    onPlayerActionSelect: handlePlayerActionSelect,
     onToggleCourtOrientation: toggleTabletCourtOrientation,
+    playerActionMenu,
     reserves,
     score,
     sizing,
@@ -317,6 +510,45 @@ export function TeamMatchLiveScreen({
   }, [matchId]);
 
   useEffect(() => {
+    setOperationPhaseOverride(normalizeMatchOperationPhase(activeLineup?.match.operation_phase ?? null));
+  }, [activeLineup?.match.operation_phase]);
+
+  useEffect(() => {
+    const nextPeriodPhase = resolveCurrentMatchPeriodPhase(operationPhase, matchEvents);
+
+    if (!hasMatchSecondHalfContext(operationPhase, matchEvents)) {
+      setActiveGraphPeriodPhase(nextPeriodPhase);
+      return;
+    }
+
+    if (nextPeriodPhase === 'SECOND_HALF') {
+      setActiveGraphPeriodPhase('SECOND_HALF');
+    }
+  }, [matchEvents, operationPhase]);
+
+  useEffect(() => {
+    setLocalClockSecond(resolveMatchCurrentClockSecond(matchEvents.filter((event) => event.period_phase === currentPeriodPhase)));
+  }, [currentPeriodPhase, matchEvents]);
+
+  useEffect(() => {
+    if (operationPhase !== 'FIRST_HALF_LIVE' && operationPhase !== 'SECOND_HALF_LIVE') {
+      return;
+    }
+
+    const intervalId = setInterval(() => {
+      setLocalClockSecond((current) => current + 1);
+    }, 1000);
+
+    return () => clearInterval(intervalId);
+  }, [operationPhase]);
+
+  useEffect(() => {
+    if (operationPhase !== 'HALFTIME') {
+      setIsSecondHalfStartModalVisible(false);
+    }
+  }, [operationPhase]);
+
+  useEffect(() => {
     if (!matchId) {
       setMatchLineup(null);
       return;
@@ -346,7 +578,7 @@ export function TeamMatchLiveScreen({
 
   useEffect(() => {
     if (!matchId) {
-      setMatchEvents(DEV_MATCH_LIVE_EVENTS);
+      setMatchEvents(sanitizeMatchLiveEvents(DEV_MATCH_LIVE_EVENTS));
       return;
     }
 
@@ -366,13 +598,13 @@ export function TeamMatchLiveScreen({
             });
 
             if (isMounted) {
-              setMatchEvents(seededPayload.events);
+              setMatchEvents(sanitizeMatchLiveEvents(seededPayload.events));
             }
 
             return;
           }
 
-          setMatchEvents(payload.events);
+          setMatchEvents(sanitizeMatchLiveEvents(payload.events));
         }
       })
       .catch((error) => {
@@ -387,6 +619,10 @@ export function TeamMatchLiveScreen({
     };
   }, [matchId]);
 
+  useEffect(() => {
+    setLiveCourtPlacements(buildInitialMatchLiveCourtPlacements(sourceStarters));
+  }, [liveRosterSeedKey, sourceStarters]);
+
   function toggleTabletCourtOrientation() {
     setTabletCourtOrientationOverride((current) => {
       const activeOrientation = current ?? courtOrientation;
@@ -395,9 +631,182 @@ export function TeamMatchLiveScreen({
     });
   }
 
+  function measureBenchBounds() {
+    measureBounds(benchDropRef, (bounds) => {
+      benchBoundsRef.current = bounds;
+    });
+  }
+
+  function measureCourtBounds() {
+    measureBounds(courtDropRef, (bounds) => {
+      courtBoundsRef.current = bounds;
+    });
+  }
+
+  function handlePlayerDragStart(playerId: string, screenPoint: CourtPoint) {
+    const player = liveRosterPlayersById.get(playerId);
+
+    if (!player) {
+      return;
+    }
+
+    setPlayerActionMenu(null);
+    setDragPreview({ player, x: screenPoint.x, y: screenPoint.y });
+    setDraggingPlayerId(playerId);
+  }
+
+  function handlePlayerPress(playerId: string, anchorPoint: CourtPoint) {
+    if (!liveCourtPlacements[playerId]) {
+      return;
+    }
+
+    setPlayerActionMenu((currentMenu) => {
+      if (currentMenu?.playerId === playerId && currentMenu.level === 'root') {
+        return null;
+      }
+
+      return {
+        anchorPoint,
+        level: 'root',
+        playerId,
+      };
+    });
+  }
+
+  function handlePlayerActionSelect(actionId: MatchLivePlayerActionId) {
+    if (actionId === 'attack') {
+      setPlayerActionMenu((currentMenu) => currentMenu ? { ...currentMenu, level: 'attack' } : currentMenu);
+      return;
+    }
+
+    setPlayerActionMenu(null);
+  }
+
+  function handlePlayerDragMove(playerId: string, screenPoint: CourtPoint) {
+    const player = liveRosterPlayersById.get(playerId);
+
+    if (!player) {
+      return;
+    }
+
+    setDragPreview({ player, x: screenPoint.x, y: screenPoint.y });
+    setDraggingPlayerId(playerId);
+  }
+
+  function handlePlayerDragEnd(playerId: string, screenPoint: CourtPoint) {
+    const courtPoint = courtBoundsRef.current
+      ? screenPointToCourtPoint({
+          courtBounds: courtBoundsRef.current,
+          orientation: courtOrientation,
+          screenPoint,
+          tokenSize: courtTokenVisualSizing.tokenSize,
+        })
+      : null;
+
+    setDragPreview(null);
+    setDraggingPlayerId(null);
+
+    if (courtPoint) {
+      setLiveCourtPlacements((current) => ({
+        ...current,
+        [playerId]: {
+          courtX: courtPoint.x,
+          courtY: courtPoint.y,
+          quadrant: getCourtQuadrant(courtPoint),
+        },
+      }));
+      return;
+    }
+
+    if (isPointInsideBounds(screenPoint, benchBoundsRef.current)) {
+      setLiveCourtPlacements((current) => {
+        const next = { ...current };
+        delete next[playerId];
+
+        return next;
+      });
+    }
+  }
+
+  async function refreshLiveMatchState() {
+    if (!matchId) {
+      return;
+    }
+
+    const [lineup, eventsPayload] = await Promise.all([
+      fetchMatchLineup(matchId),
+      fetchMatchLiveEvents(matchId),
+    ]);
+
+    setMatchLineup(lineup);
+    setMatchEvents(eventsPayload.events);
+  }
+
+  async function runMatchOperationCommand(command: MatchOperationCommand) {
+    if (!matchId || pendingOperationCommand) {
+      return;
+    }
+
+    setOperationCommandError(null);
+    setPendingOperationCommand(command);
+
+    try {
+      if (shouldApplyMatchOperationLocally(command, operationPhase)) {
+        const localResult = applyLocalMatchOperationCommand({
+          clockSecond: localClockSecond,
+          command,
+          events: matchEvents,
+          matchId,
+          operationPhase,
+        });
+
+        setMatchEvents(localResult.events);
+        setLocalClockSecond(localResult.clockSecond);
+        setOperationPhaseOverride(localResult.operationPhase);
+        setActiveGraphPeriodPhase(resolveCurrentMatchPeriodPhase(localResult.operationPhase, localResult.events));
+        setClockControlVisible(!shouldCloseClockControlAfterCommand(command));
+        setConfirmationCommand(null);
+        setIsSecondHalfStartModalVisible(false);
+        return;
+      }
+
+      const result = await applyMatchOperationCommand(matchId, command, {
+        clockSecond: localClockSecond,
+      });
+
+      setOperationPhaseOverride(normalizeMatchOperationPhase(result.match.operationPhase));
+      await refreshLiveMatchState();
+      setClockControlVisible(!shouldCloseClockControlAfterCommand(command));
+      setConfirmationCommand(null);
+      if (command === 'START_SECOND_HALF') {
+        setIsSecondHalfStartModalVisible(false);
+      }
+    } catch (error) {
+      console.warn('Could not apply match operation command.', error);
+      setOperationCommandError('Não foi possível aplicar a ação. Verifique se a migration de operação foi aplicada.');
+    } finally {
+      setPendingOperationCommand(null);
+    }
+  }
+
+  const startModalCommand = resolveStartModalCommand(operationPhase, isSecondHalfStartModalVisible);
+
   return (
     <SafeAreaView className="flex-1" style={{ backgroundColor: theme.surfaceBase }} {...hookProps('team-match-live-screen')}>
-      {sizing.layoutMode === 'phoneLandscape' ? (
+      {shouldShowHalftimeSummary ? (
+        <TeamMatchHalftimeSummaryScreen
+          match={score}
+          momentumAreaPoints={momentumAreaPoints}
+          momentumPoints={momentumPoints}
+          onContinue={() => setIsSecondHalfStartModalVisible(true)}
+          opponentCrestUrl={opponentCrestUrl}
+          opponentName={opponentName}
+          summary={firstHalfSummary}
+          teamCrestUrl={team.crest_url}
+          teamName={teamName}
+          theme={theme}
+        />
+      ) : sizing.layoutMode === 'phoneLandscape' ? (
         <PhoneLandscapeMatchLiveLayout {...layoutProps} />
       ) : sizing.layoutMode === 'tabletLandscape' ? (
         <TabletLandscapeMatchLiveLayout {...layoutProps} />
@@ -406,6 +815,50 @@ export function TeamMatchLiveScreen({
       ) : (
         <PhonePortraitMatchLiveLayout {...layoutProps} />
       )}
+      {dragPreview ? (
+        <MatchLiveDragPreview
+          preview={dragPreview}
+          sizing={courtTokenVisualSizing}
+          theme={theme}
+        />
+      ) : null}
+      <MatchStartPeriodModal
+        command={startModalCommand}
+        disabled={!matchId || Boolean(pendingOperationCommand)}
+        match={score}
+        onCancel={() => setIsSecondHalfStartModalVisible(false)}
+        onConfirm={runMatchOperationCommand}
+        opponentCrestUrl={opponentCrestUrl}
+        opponentName={opponentName}
+        teamCrestUrl={team.crest_url}
+        teamName={teamName}
+        theme={theme}
+      />
+      <MatchClockControlModal
+        currentClockSecond={localClockSecond}
+        disabled={!matchId || Boolean(pendingOperationCommand)}
+        errorMessage={operationCommandError}
+        onClose={() => setClockControlVisible(false)}
+        onCommand={(command) => {
+          if (command === 'FINISH_FIRST_HALF' || command === 'FINISH_MATCH') {
+            setConfirmationCommand(command);
+            return;
+          }
+
+          runMatchOperationCommand(command);
+        }}
+        operationPhase={operationPhase}
+        pendingCommand={pendingOperationCommand}
+        theme={theme}
+        visible={clockControlVisible && !confirmationCommand}
+      />
+      <MatchOperationConfirmationModal
+        command={confirmationCommand}
+        disabled={!matchId || Boolean(pendingOperationCommand)}
+        onCancel={() => setConfirmationCommand(null)}
+        onConfirm={runMatchOperationCommand}
+        theme={theme}
+      />
     </SafeAreaView>
   );
 }
@@ -415,6 +868,7 @@ function PhonePortraitMatchLiveLayout(props: MatchLiveLayoutProps) {
     <View className="flex-1 overflow-hidden" {...hookProps('team-match-live-layout-phonePortrait')}>
       <MatchLiveScoreStrip
         height={props.sizing.scoreStripHeight}
+        onClockPress={props.onClockPress}
         opponentCrestUrl={props.opponentCrestUrl}
         opponentName={props.opponentName}
         teamCrestUrl={props.team.crest_url}
@@ -427,9 +881,12 @@ function PhonePortraitMatchLiveLayout(props: MatchLiveLayoutProps) {
       <MatchLiveCourtPanel
         court={props.court}
         courtOrientation={props.courtOrientation}
-        courtTokenSizing={props.courtTokenSizing}
+        courtTokenVisualSizing={props.courtTokenVisualSizing}
+        dragInteractions={props.dragInteractions}
         justifyContent="flex-start"
+        onPlayerActionSelect={props.onPlayerActionSelect}
         onToggleCourtOrientation={props.onToggleCourtOrientation}
+        playerActionMenu={props.playerActionMenu}
         showCourtOrientationToggle={false}
         sizing={props.sizing}
         starters={props.starters}
@@ -441,9 +898,13 @@ function PhonePortraitMatchLiveLayout(props: MatchLiveLayoutProps) {
         cardGap={props.sizing.benchCardGap}
         cardHeight={props.sizing.benchCardHeight}
         cardWidth={props.sizing.benchCardWidth}
+        dragInteractions={props.dragInteractions}
+        graphPeriodPhase={props.graphPeriodPhase}
+        hasSecondHalfContext={props.hasSecondHalfContext}
         height={props.sizing.momentumHeight}
         momentumAreaPoints={props.momentumAreaPoints}
         momentumPoints={props.momentumPoints}
+        onGraphPeriodChange={props.onGraphPeriodChange}
         onTabChange={props.onContextTabChange}
         opponentName={props.opponentName}
         players={props.reserves}
@@ -459,6 +920,7 @@ function TabletPortraitMatchLiveLayout(props: MatchLiveLayoutProps) {
     <View className="flex-1 overflow-hidden" {...hookProps('team-match-live-layout-tabletPortrait')}>
       <MatchLiveScoreStrip
         height={props.sizing.scoreStripHeight}
+        onClockPress={props.onClockPress}
         opponentCrestUrl={props.opponentCrestUrl}
         opponentName={props.opponentName}
         teamCrestUrl={props.team.crest_url}
@@ -471,9 +933,12 @@ function TabletPortraitMatchLiveLayout(props: MatchLiveLayoutProps) {
       <MatchLiveCourtPanel
         court={props.court}
         courtOrientation={props.courtOrientation}
-        courtTokenSizing={props.courtTokenSizing}
+        courtTokenVisualSizing={props.courtTokenVisualSizing}
+        dragInteractions={props.dragInteractions}
         justifyContent="flex-start"
+        onPlayerActionSelect={props.onPlayerActionSelect}
         onToggleCourtOrientation={props.onToggleCourtOrientation}
+        playerActionMenu={props.playerActionMenu}
         showCourtOrientationToggle
         sizing={props.sizing}
         starters={props.starters}
@@ -485,9 +950,13 @@ function TabletPortraitMatchLiveLayout(props: MatchLiveLayoutProps) {
         cardGap={props.sizing.benchCardGap}
         cardHeight={props.sizing.benchCardHeight}
         cardWidth={props.sizing.benchCardWidth}
+        dragInteractions={props.dragInteractions}
+        graphPeriodPhase={props.graphPeriodPhase}
+        hasSecondHalfContext={props.hasSecondHalfContext}
         height={props.sizing.momentumHeight}
         momentumAreaPoints={props.momentumAreaPoints}
         momentumPoints={props.momentumPoints}
+        onGraphPeriodChange={props.onGraphPeriodChange}
         onTabChange={props.onContextTabChange}
         opponentName={props.opponentName}
         players={props.reserves}
@@ -503,6 +972,7 @@ function PhoneLandscapeMatchLiveLayout(props: MatchLiveLayoutProps) {
     <View className="flex-1 overflow-hidden" {...hookProps('team-match-live-layout-phoneLandscape')}>
       <PhoneLandscapeMatchLiveScoreStrip
         height={props.sizing.scoreStripHeight}
+        onClockPress={props.onClockPress}
         opponentCrestUrl={props.opponentCrestUrl}
         opponentName={props.opponentName}
         teamCrestUrl={props.team.crest_url}
@@ -524,9 +994,12 @@ function PhoneLandscapeMatchLiveLayout(props: MatchLiveLayoutProps) {
           <MatchLiveCourtPanel
             court={props.court}
             courtOrientation={props.courtOrientation}
-            courtTokenSizing={props.courtTokenSizing}
+            courtTokenVisualSizing={props.courtTokenVisualSizing}
+            dragInteractions={props.dragInteractions}
             justifyContent="center"
+            onPlayerActionSelect={props.onPlayerActionSelect}
             onToggleCourtOrientation={props.onToggleCourtOrientation}
+            playerActionMenu={props.playerActionMenu}
             showCourtOrientationToggle={false}
             sizing={props.sizing}
             starters={props.starters}
@@ -539,16 +1012,20 @@ function PhoneLandscapeMatchLiveLayout(props: MatchLiveLayoutProps) {
           cardGap={props.sizing.benchCardGap}
           cardHeight={props.sizing.benchCardHeight}
           cardWidth={props.sizing.benchCardWidth}
-        height={props.sizing.momentumHeight}
-        momentumAreaPoints={props.momentumAreaPoints}
-        momentumPoints={props.momentumPoints}
-        onTabChange={props.onContextTabChange}
-        opponentName={props.opponentName}
-        players={props.reserves}
-        preferVerticalBenchScroll={props.sizing.layoutMode === 'phoneLandscape'}
-        teamName={props.teamName}
-        theme={props.theme}
-        variant="compact"
+          dragInteractions={props.dragInteractions}
+          graphPeriodPhase={props.graphPeriodPhase}
+          hasSecondHalfContext={props.hasSecondHalfContext}
+          height={props.sizing.momentumHeight}
+          momentumAreaPoints={props.momentumAreaPoints}
+          momentumPoints={props.momentumPoints}
+          onGraphPeriodChange={props.onGraphPeriodChange}
+          onTabChange={props.onContextTabChange}
+          opponentName={props.opponentName}
+          players={props.reserves}
+          preferVerticalBenchScroll={props.sizing.layoutMode === 'phoneLandscape'}
+          teamName={props.teamName}
+          theme={props.theme}
+          variant="compact"
           width={props.sizing.momentumWidth}
         />
       </View>
@@ -561,6 +1038,7 @@ function TabletLandscapeMatchLiveLayout(props: MatchLiveLayoutProps) {
     <View className="flex-1 overflow-hidden" {...hookProps('team-match-live-layout-tabletLandscape')}>
       <MatchLiveScoreStrip
         height={props.sizing.scoreStripHeight}
+        onClockPress={props.onClockPress}
         opponentCrestUrl={props.opponentCrestUrl}
         opponentName={props.opponentName}
         teamCrestUrl={props.team.crest_url}
@@ -582,9 +1060,12 @@ function TabletLandscapeMatchLiveLayout(props: MatchLiveLayoutProps) {
           <MatchLiveCourtPanel
             court={props.court}
             courtOrientation={props.courtOrientation}
-            courtTokenSizing={props.courtTokenSizing}
+            courtTokenVisualSizing={props.courtTokenVisualSizing}
+            dragInteractions={props.dragInteractions}
             justifyContent="center"
+            onPlayerActionSelect={props.onPlayerActionSelect}
             onToggleCourtOrientation={props.onToggleCourtOrientation}
+            playerActionMenu={props.playerActionMenu}
             showCourtOrientationToggle
             sizing={props.sizing}
             starters={props.starters}
@@ -597,9 +1078,13 @@ function TabletLandscapeMatchLiveLayout(props: MatchLiveLayoutProps) {
           cardGap={props.sizing.benchCardGap}
           cardHeight={props.sizing.benchCardHeight}
           cardWidth={props.sizing.benchCardWidth}
+          dragInteractions={props.dragInteractions}
+          graphPeriodPhase={props.graphPeriodPhase}
+          hasSecondHalfContext={props.hasSecondHalfContext}
           height={props.sizing.momentumHeight}
           momentumAreaPoints={props.momentumAreaPoints}
           momentumPoints={props.momentumPoints}
+          onGraphPeriodChange={props.onGraphPeriodChange}
           onTabChange={props.onContextTabChange}
           opponentName={props.opponentName}
           players={props.reserves}
@@ -618,9 +1103,13 @@ function MatchLiveContextPanel({
   cardGap,
   cardHeight,
   cardWidth,
+  dragInteractions,
+  graphPeriodPhase,
+  hasSecondHalfContext,
   height,
   momentumAreaPoints,
   momentumPoints,
+  onGraphPeriodChange,
   onTabChange,
   opponentName,
   players,
@@ -634,9 +1123,13 @@ function MatchLiveContextPanel({
   cardGap: number;
   cardHeight: number;
   cardWidth: number;
+  dragInteractions: MatchLiveDragInteractions;
+  graphPeriodPhase: MatchLivePeriodPhase;
+  hasSecondHalfContext: boolean;
   height: number;
   momentumAreaPoints: DevMatchLiveMomentumAreaPoint[];
   momentumPoints: DevMatchLiveMomentumPoint[];
+  onGraphPeriodChange: (periodPhase: MatchLivePeriodPhase) => void;
   onTabChange: (tab: MatchLiveContextTab) => void;
   opponentName: string;
   players: DevMatchLiveReservePlayer[];
@@ -699,6 +1192,9 @@ function MatchLiveContextPanel({
         <MatchMomentumTimelinePreview
           areaPoints={momentumAreaPoints}
           height={contentHeight}
+          graphPeriodPhase={graphPeriodPhase}
+          hasSecondHalfContext={hasSecondHalfContext}
+          onGraphPeriodChange={onGraphPeriodChange}
           points={momentumPoints}
           opponentName={opponentName}
           teamName={teamName}
@@ -712,6 +1208,7 @@ function MatchLiveContextPanel({
           cardHeight={cardHeight}
           cardWidth={cardWidth}
           height={contentHeight}
+          dragInteractions={dragInteractions}
           players={players}
           preferVerticalScroll={preferVerticalBenchScroll}
           theme={theme}
@@ -726,9 +1223,12 @@ function MatchLiveCourtPanel({
   children,
   court,
   courtOrientation,
-  courtTokenSizing,
+  courtTokenVisualSizing,
+  dragInteractions,
   justifyContent,
   onToggleCourtOrientation,
+  onPlayerActionSelect,
+  playerActionMenu,
   showCourtOrientationToggle,
   sizing,
   starters,
@@ -737,9 +1237,12 @@ function MatchLiveCourtPanel({
   children?: ReactNode;
   court: ReturnType<typeof resolveResponsiveCourtSize>;
   courtOrientation: CourtOrientation;
-  courtTokenSizing: ReturnType<typeof resolveResponsiveCourtTokenSizing>;
+  courtTokenVisualSizing: CourtPlayerTokenVisualSizing;
+  dragInteractions: MatchLiveDragInteractions;
   justifyContent: 'center' | 'flex-start';
   onToggleCourtOrientation: () => void;
+  onPlayerActionSelect: (actionId: MatchLivePlayerActionId) => void;
+  playerActionMenu: MatchLivePlayerActionMenuState | null;
   showCourtOrientationToggle: boolean;
   sizing: MatchLiveSizing;
   starters: PerspectiveCourtPlayer[];
@@ -772,25 +1275,140 @@ function MatchLiveCourtPanel({
           />
         </Pressable>
       ) : null}
-      <View style={{ height: court.height, width: court.width }} {...hookProps('team-match-live-court-frame')}>
+      <View
+        ref={dragInteractions.courtDropRef}
+        onLayout={dragInteractions.onCourtLayout}
+        style={{ height: court.height, width: court.width }}
+        {...hookProps('team-match-live-court-frame')}
+      >
         <PerspectiveCourt
-          badgeSize={courtTokenSizing.courtBadgeSize}
+          badgeFontSize={courtTokenVisualSizing.badgeFontSize}
+          badgeSize={courtTokenVisualSizing.badgeSize}
+          courtColors={resolveCourtArtworkColors()}
+          hiddenPlayerId={dragInteractions.draggingPlayerId}
           hookId="team-match-live-court"
+          onPlayerDragEnd={dragInteractions.onPlayerDragEnd}
+          onPlayerDragMove={dragInteractions.onPlayerDragMove}
+          onPlayerDragStart={dragInteractions.onPlayerDragStart}
+          onPlayerPress={dragInteractions.onPlayerPress}
           orientation={courtOrientation}
           players={starters}
           style={{ height: '100%', width: '100%' }}
           theme={theme}
-          tokenSize={courtTokenSizing.courtTokenSize}
+          tokenSize={courtTokenVisualSizing.tokenSize}
         />
+        {playerActionMenu ? (
+          <MatchLivePlayerActionRadialMenu
+            anchorPoint={playerActionMenu.anchorPoint}
+            level={playerActionMenu.level}
+            onSelectAction={onPlayerActionSelect}
+            theme={theme}
+            tokenSize={courtTokenVisualSizing.tokenSize}
+          />
+        ) : null}
       </View>
       {children}
     </View>
   );
 }
 
+const MATCH_LIVE_ROOT_PLAYER_ACTIONS: MatchLivePlayerActionItem[] = [
+  { icon: 'attack', id: 'attack', label: 'Ataque' },
+  { icon: 'defense', id: 'defense', label: 'Defesa' },
+  { icon: 'substitution', id: 'substitution', label: 'Substituição' },
+];
+
+const MATCH_LIVE_ATTACK_PLAYER_ACTIONS: MatchLivePlayerActionItem[] = [
+  { icon: 'shot', id: 'shot', label: 'Chute' },
+  { icon: 'dribble', id: 'dribble', label: 'Drible' },
+  { icon: 'foul', id: 'foul', label: 'Falta' },
+  { icon: 'pass', id: 'pass', label: 'Passe' },
+];
+
+function MatchLivePlayerActionRadialMenu({
+  anchorPoint,
+  level,
+  onSelectAction,
+  theme,
+  tokenSize,
+}: {
+  anchorPoint: CourtPoint;
+  level: MatchLivePlayerActionMenuLevel;
+  onSelectAction: (actionId: MatchLivePlayerActionId) => void;
+  theme: ReturnType<typeof resolveTeamExperienceTheme>;
+  tokenSize: number;
+}) {
+  const actions = level === 'attack' ? MATCH_LIVE_ATTACK_PLAYER_ACTIONS : MATCH_LIVE_ROOT_PLAYER_ACTIONS;
+  const menuItemSize = Math.round(Math.max(36, Math.min(56, tokenSize * 0.72)));
+  const iconSize = Math.round(menuItemSize * 0.7);
+  const minimumClearance = Math.max(10, tokenSize * 0.18);
+  const radius = Math.round(tokenSize / 2 + menuItemSize / 2 + minimumClearance);
+  const horizontalDirection = anchorPoint.x > 64 ? -1 : 1;
+  const verticalDirection = anchorPoint.y > 70 ? -1 : 1;
+  const offsets = resolveMatchLivePlayerActionOffsets(actions.length, radius, horizontalDirection, verticalDirection);
+
+  return (
+    <View pointerEvents="box-none" className="absolute inset-0 z-40" {...hookProps('team-match-live-player-action-menu')}>
+      {actions.map((action, index) => {
+        const offset = offsets[index];
+
+        return (
+          <Pressable
+            accessibilityLabel={action.label}
+            accessibilityRole="button"
+            className="absolute items-center justify-center rounded-full border"
+            key={`${level}-${action.id}`}
+            onPress={() => onSelectAction(action.id)}
+            style={{
+              backgroundColor: theme.surfaceBase,
+              borderColor: theme.accentPrimary,
+              borderWidth: 2,
+              height: menuItemSize,
+              left: `${anchorPoint.x}%`,
+              marginLeft: offset.x - menuItemSize / 2,
+              marginTop: offset.y - menuItemSize / 2,
+              top: `${anchorPoint.y}%`,
+              width: menuItemSize,
+            }}
+            {...hookProps(`team-match-live-player-action-${action.id}`)}
+          >
+            <MatchEventIcon
+              backgroundColor={theme.surfaceBase}
+              color={theme.accentPrimary}
+              name={action.icon}
+              size={iconSize}
+            />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function resolveMatchLivePlayerActionOffsets(
+  actionCount: number,
+  radius: number,
+  horizontalDirection: 1 | -1,
+  verticalDirection: 1 | -1,
+) {
+  const rootAngles = verticalDirection > 0 ? [-60, 0, 60] : [60, 0, -60];
+  const attackAngles = verticalDirection > 0 ? [-72, -24, 24, 72] : [72, 24, -24, -72];
+  const angles = actionCount === 4 ? attackAngles : rootAngles;
+
+  return angles.map((angle) => {
+    const radians = (angle * Math.PI) / 180;
+
+    return {
+      x: Math.cos(radians) * radius * horizontalDirection,
+      y: Math.sin(radians) * radius,
+    };
+  });
+}
+
 function PhoneLandscapeMatchLiveScoreStrip({
   height,
   match,
+  onClockPress,
   opponentCrestUrl,
   opponentName,
   teamCrestUrl,
@@ -800,6 +1418,7 @@ function PhoneLandscapeMatchLiveScoreStrip({
 }: {
   height: number;
   match: MatchLiveScoreState;
+  onClockPress: () => void;
   opponentCrestUrl: string | null;
   opponentName: string;
   teamCrestUrl?: string | null;
@@ -855,7 +1474,12 @@ function PhoneLandscapeMatchLiveScoreStrip({
         value={String(match.homeScore)}
         valueClassName="text-[40px] leading-[40px]"
       />
-      <View className="ml-[-5px] flex-row" {...hookProps('team-match-live-phone-landscape-score-clock-period-container')}>
+      <Pressable
+        accessibilityRole="button"
+        className="ml-[-5px] flex-row"
+        onPress={onClockPress}
+        {...hookProps('team-match-live-phone-landscape-score-clock-period-container')}
+      >
         <View className="w-[8px] overflow-hidden" style={{ height: segmentHeight }} {...hookProps('team-match-live-phone-landscape-score-clock-period-left-edge-container')}>
           <View
             className="ml-[4px] w-[15px]"
@@ -904,7 +1528,7 @@ function PhoneLandscapeMatchLiveScoreStrip({
             {...hookProps('team-match-live-phone-landscape-score-clock-period-right-edge')}
           />
         </View>
-      </View>
+      </Pressable>
 
       <ScoreSkewSegment
         bodyWidth={scoreWidth}
@@ -948,6 +1572,7 @@ function PhoneLandscapeMatchLiveScoreStrip({
 function MatchLiveScoreStrip({
   height,
   match,
+  onClockPress,
   opponentCrestUrl,
   opponentName,
   teamCrestUrl,
@@ -957,6 +1582,7 @@ function MatchLiveScoreStrip({
 }: {
   height: number;
   match: MatchLiveScoreState;
+  onClockPress: () => void;
   opponentCrestUrl: string | null;
   opponentName: string;
   teamCrestUrl?: string | null;
@@ -984,11 +1610,17 @@ function MatchLiveScoreStrip({
       >
         <ScoreTeamName label={formatScoreHeaderTeamName(teamName)} side="left" theme={theme} />
         <ScoreCrestCell crestSize={crestSize} crestUrl={teamCrestUrl} side="left" theme={theme} />
-        <View className="items-center justify-center px-1" style={{ width: topClockWidth }} {...hookProps('team-match-live-score-clock')}>
+        <Pressable
+          accessibilityRole="button"
+          className="items-center justify-center px-1"
+          onPress={onClockPress}
+          style={{ width: topClockWidth }}
+          {...hookProps('team-match-live-score-clock')}
+        >
           <Text className="font-slab text-4xl font-bold uppercase leading-8" style={{ color: theme.accentPrimary }}>
             {match.clockLabel}
           </Text>
-        </View>
+        </Pressable>
         <ScoreCrestCell crestSize={crestSize} crestUrl={opponentCrestUrl} side="right" theme={theme} />
         <ScoreTeamName label={formatScoreHeaderTeamName(opponentName)} side="right" theme={theme} />
       </View>
@@ -1329,222 +1961,6 @@ function ScoreBottomText({
   );
 }
 
-function MatchMomentumTimelinePreview({
-  areaPoints,
-  connectedToTabs = false,
-  height,
-  opponentName,
-  points,
-  teamName,
-  theme,
-  variant = 'default',
-}: {
-  areaPoints: DevMatchLiveMomentumAreaPoint[];
-  connectedToTabs?: boolean;
-  height: number;
-  opponentName: string;
-  points: DevMatchLiveMomentumPoint[];
-  teamName: string;
-  theme: ReturnType<typeof resolveTeamExperienceTheme>;
-  variant?: 'default' | 'compact';
-}) {
-  const [selectedFilter, setSelectedFilter] = useState<DevMatchLiveMomentumEventType>('ALL');
-  const [selectedWindowMinutes, setSelectedWindowMinutes] = useState<MomentumWindowMinutes>(10);
-  const [chartViewportWidth, setChartViewportWidth] = useState(0);
-  const isCompact = variant === 'compact';
-  const chartHeight = Math.max(isCompact ? 54 : 58, height - (isCompact ? 78 : 88));
-  const axisHeight = isCompact ? 18 : 22;
-  const eventAreaHeight = Math.max(36, chartHeight - axisHeight);
-  const eventIconSize = Math.round(Math.max(20, Math.min(isCompact ? 30 : 40, eventAreaHeight * 0.18)));
-  const eventGlyphSize = Math.round(Math.max(16, Math.min(32, eventIconSize * 0.82)));
-  const eventIconGap = Math.max(2, Math.round(eventIconSize * 0.12));
-  const eventBarWidth = Math.round(Math.max(5, Math.min(9, eventIconSize * 0.2)));
-  const maxBarHeight = Math.max(10, eventAreaHeight / 2 - eventIconSize - eventIconGap);
-  const visiblePoints = selectedFilter === 'ALL' ? points : points.filter((point) => point.eventType === selectedFilter);
-  const totalMinutes = Math.max(
-    selectedWindowMinutes,
-    Math.ceil(Math.max(0, ...points.map((point) => point.minute), ...areaPoints.map((point) => point.minute))),
-  );
-  const effectiveViewportWidth = Math.max(1, chartViewportWidth);
-  const chartContentWidth = Math.max(effectiveViewportWidth, (effectiveViewportWidth / selectedWindowMinutes) * totalMinutes);
-  const minuteMarkers = buildMomentumMinuteMarkers(totalMinutes, selectedWindowMinutes);
-  const homeAreaPaths = buildMomentumAreaPaths(areaPoints, totalMinutes, chartContentWidth, eventAreaHeight, 'team');
-  const opponentAreaPaths = buildMomentumAreaPaths(areaPoints, totalMinutes, chartContentWidth, eventAreaHeight, 'opponent');
-
-  function handleChartLayout(event: LayoutChangeEvent) {
-    setChartViewportWidth(event.nativeEvent.layout.width);
-  }
-
-  return (
-    <View
-      className="overflow-hidden rounded-xl border px-3 py-2 justify-between"
-      style={{
-        backgroundColor: theme.surfaceCard,
-        borderColor: theme.borderDefault,
-        borderTopLeftRadius: connectedToTabs ? 0 : 12,
-        borderTopRightRadius: connectedToTabs ? 0 : 12,
-        height,
-      }}
-      {...hookProps('team-match-live-momentum')}
-    >
-      <View className="shrink-0" {...hookProps('team-match-live-momentum-header')}>
-        <View className="flex-row items-center">
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={{ flexGrow: 0, minWidth: 0, width: '100%' }}
-            contentContainerStyle={{ alignItems: 'center', gap: 6 }}
-            {...hookProps('team-match-live-momentum-filters')}
-          >
-            {MOMENTUM_FILTERS.map((filter) => {
-              const isActive = filter.value === selectedFilter;
-              return (
-                <Pressable
-                  accessibilityRole="button"
-                  className="h-7 flex-row items-center gap-1 rounded-md border px-2"
-                  key={filter.value}
-                  onPress={() => setSelectedFilter(filter.value)}
-                  style={{
-                    backgroundColor: isActive ? theme.accentPrimary : theme.surfaceBase,
-                    borderColor: theme.borderDefault,
-                  }}
-                  {...hookProps(`team-match-live-momentum-filter-${filter.value.toLowerCase()}`)}
-                >
-                  <MatchEventIcon
-                    backgroundColor={isActive ? theme.accentPrimary : theme.surfaceBase}
-                    color={isActive ? theme.accentOnPrimary : theme.textMuted}
-                    name={filter.icon}
-                    size={isCompact ? 14 : 16}
-                  />
-                  <Text className={`font-slab font-bold ${isCompact ? 'text-sm' : 'text-base'}`} style={{ color: isActive ? theme.accentOnPrimary : theme.textMuted }}>
-                    {filter.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      </View>
-
-      <View className="overflow-hidden" onLayout={handleChartLayout} style={{ height: chartHeight }} {...hookProps('team-match-live-momentum-chart')}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <View className="relative" style={{ height: chartHeight, width: chartContentWidth }} {...hookProps('team-match-live-momentum-chart-content')}>
-            <View className="relative overflow-hidden" style={{ height: eventAreaHeight }} {...hookProps('team-match-live-momentum-event-area')}>
-              <Svg height={eventAreaHeight} style={{ left: 0, position: 'absolute', top: 0 }} width={chartContentWidth}>
-                {homeAreaPaths.map((path, index) => (
-                  <Path d={path} fill={`${theme.accentPrimary}33`} key={`home-area-${index}`} />
-                ))}
-                {opponentAreaPaths.map((path, index) => (
-                  <Path d={path} fill={`${theme.textMuted}40`} key={`opponent-area-${index}`} />
-                ))}
-              </Svg>
-              <View className="absolute inset-x-0 top-1/2 h-[2px]" style={{ backgroundColor: `${theme.textMuted}80` }} />
-              {minuteMarkers.map((minute) => (
-                <View
-                  className="absolute top-0 h-full border-l border-dashed"
-                  key={minute}
-                  style={{ borderColor: `${theme.textMuted}45`, left: `${(minute / totalMinutes) * 100}%` }}
-                />
-              ))}
-              {visiblePoints.map((point) => {
-                const isTeam = point.side === 'team';
-                const barHeight = Math.max(10, point.value * maxBarHeight);
-                const iconPosition = Math.max(0, barHeight - eventIconGap);
-                const pointColor = isTeam ? theme.accentPrimary : point.eventType === 'FOULS' ? '#B74335' : theme.textMuted;
-                const iconName = getMomentumPointIcon(point.eventType);
-                return (
-                  <View
-                    className="absolute items-center"
-                    key={point.id}
-                    style={{
-                      bottom: isTeam ? eventAreaHeight / 2 : undefined,
-                      height: barHeight,
-                      left: `${Math.min(99, (point.minute / totalMinutes) * 100)}%`,
-                      marginLeft: -eventIconSize / 2,
-                      top: isTeam ? undefined : eventAreaHeight / 2,
-                      width: eventIconSize,
-                    }}
-                    {...hookProps(`team-match-live-momentum-point-${point.id}`)}
-                  >
-                    <View
-                      className="h-full rounded-t"
-                      style={{ backgroundColor: pointColor, width: eventBarWidth }}
-                    />
-                    <View
-                      className="absolute items-center justify-center rounded-full border"
-                      style={{
-                        backgroundColor: theme.surfaceCard,
-                        borderColor: pointColor,
-                        bottom: isTeam ? iconPosition : undefined,
-                        height: eventIconSize,
-                        top: isTeam ? undefined : iconPosition,
-                        width: eventIconSize,
-                      }}
-                    >
-                      <MatchEventIcon backgroundColor={theme.surfaceCard} color={pointColor} name={iconName} size={eventGlyphSize} />
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-            <View className="relative" style={{ height: axisHeight }} {...hookProps('team-match-live-momentum-time-axis')}>
-              {minuteMarkers.map((minute) => (
-                <Text
-                  className={`absolute top-0 font-slab ${isCompact ? 'text-sm' : 'text-base'}`}
-                  key={`label-${minute}`}
-                  style={{ color: theme.textMuted, left: `${(minute / totalMinutes) * 100}%` }}
-                >
-                  {formatMomentumMinuteLabel(minute)}
-                </Text>
-              ))}
-            </View>
-          </View>
-        </ScrollView>
-      </View>
-
-      <View className="mt-1 flex-row items-center justify-between gap-3" {...hookProps('team-match-live-momentum-footer')}>
-        <View className={`min-w-0 flex-1 flex-row items-center ${isCompact ? 'gap-3' : 'gap-5'}`} {...hookProps('team-match-live-momentum-legend')}>
-          <MomentumLegend color={theme.accentPrimary} label={teamName} theme={theme} />
-          <MomentumLegend color={theme.textMuted} label={opponentName} theme={theme} />
-        </View>
-        <View className="shrink-0 flex-row gap-1" {...hookProps('team-match-live-momentum-time-zoom')}>
-          {MOMENTUM_WINDOWS.map((windowMinutes) => {
-            const isActive = windowMinutes === selectedWindowMinutes;
-
-            return (
-              <Pressable
-                accessibilityRole="button"
-                className={`items-center rounded border ${isCompact ? 'min-w-[34px] px-1 py-0.5' : 'min-w-[38px] px-2 py-1'}`}
-                key={windowMinutes}
-                onPress={() => setSelectedWindowMinutes(windowMinutes)}
-                style={{
-                  backgroundColor: isActive ? theme.accentPrimary : theme.surfaceBase,
-                  borderColor: theme.borderDefault,
-                }}
-              >
-                <Text className={`font-slab font-bold ${isCompact ? 'text-sm' : 'text-base'}`} style={{ color: isActive ? theme.accentOnPrimary : theme.textMuted }}>
-                  {windowMinutes}m
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-    </View>
-  );
-}
-
-function MomentumLegend({ color, label, theme }: { color: string; label: string; theme: ReturnType<typeof resolveTeamExperienceTheme> }) {
-  return (
-    <View className="flex-row items-center gap-2">
-      <View className="h-[5px] w-8 rounded-full" style={{ backgroundColor: color }} />
-      <Text className="font-slab text-base font-bold" style={{ color: theme.textMuted }}>
-        {label}
-      </Text>
-    </View>
-  );
-}
-
 function resolveMatchCurrentClockSecond(events: DevMatchLiveMatchEvent[]) {
   if (!events.length) {
     return 0;
@@ -1553,136 +1969,12 @@ function resolveMatchCurrentClockSecond(events: DevMatchLiveMatchEvent[]) {
   return Math.max(0, ...events.map((event) => event.clock_second));
 }
 
-function buildMomentumAreaPaths(
-  areaPoints: DevMatchLiveMomentumAreaPoint[],
-  totalMinutes: number,
-  width: number,
-  height: number,
-  side: 'team' | 'opponent',
-) {
-  if (!areaPoints.length || totalMinutes <= 0 || width <= 0 || height <= 0) {
-    return [];
-  }
-
-  const middleY = height / 2;
-  const maxAreaHeight = Math.max(0, middleY - 4);
-  const renderedPoints = areaPoints
-    .slice()
-    .sort((a, b) => a.minute - b.minute)
-    .map((point) => {
-      const x = Math.max(0, Math.min(width, (point.minute / totalMinutes) * width));
-      const normalizedValue = side === 'team' ? Math.max(0, point.value) : Math.abs(Math.min(0, point.value));
-      const y = side === 'team' ? middleY - normalizedValue * maxAreaHeight : middleY + normalizedValue * maxAreaHeight;
-
-      return { normalizedValue, x, y };
-    });
-
-  if (!renderedPoints.some((point) => point.normalizedValue > 0.01)) {
-    return [];
-  }
-
-  return [buildSmoothAreaPath(renderedPoints, middleY)];
-}
-
-function buildSmoothAreaPath(points: Array<{ x: number; y: number }>, baselineY: number) {
-  if (!points.length) {
-    return '';
-  }
-
-  const firstPoint = points[0];
-  const lastPoint = points[points.length - 1];
-
-  if (points.length === 1) {
-    const halfWidth = 3;
-
-    return [
-      `M ${Math.max(0, firstPoint.x - halfWidth).toFixed(1)} ${baselineY.toFixed(1)}`,
-      `L ${firstPoint.x.toFixed(1)} ${firstPoint.y.toFixed(1)}`,
-      `L ${(firstPoint.x + halfWidth).toFixed(1)} ${baselineY.toFixed(1)}`,
-      'Z',
-    ].join(' ');
-  }
-
-  const commands = [
-    `M ${firstPoint.x.toFixed(1)} ${baselineY.toFixed(1)}`,
-    `L ${firstPoint.x.toFixed(1)} ${firstPoint.y.toFixed(1)}`,
-  ];
-
-  for (let index = 1; index < points.length; index += 1) {
-    const beforePreviousPoint = points[Math.max(0, index - 2)];
-    const previousPoint = points[index - 1];
-    const point = points[index];
-    const nextPoint = points[Math.min(points.length - 1, index + 1)];
-    const controlPointOneX = previousPoint.x + (point.x - beforePreviousPoint.x) / 6;
-    const controlPointOneY = previousPoint.y + (point.y - beforePreviousPoint.y) / 6;
-    const controlPointTwoX = point.x - (nextPoint.x - previousPoint.x) / 6;
-    const controlPointTwoY = point.y - (nextPoint.y - previousPoint.y) / 6;
-
-    commands.push([
-      'C',
-      controlPointOneX.toFixed(1),
-      controlPointOneY.toFixed(1),
-      controlPointTwoX.toFixed(1),
-      controlPointTwoY.toFixed(1),
-      point.x.toFixed(1),
-      point.y.toFixed(1),
-    ].join(' '));
-  }
-
-  commands.push(`L ${lastPoint.x.toFixed(1)} ${baselineY.toFixed(1)}`);
-  commands.push('Z');
-
-  return commands.join(' ');
-}
-
-function buildMomentumMinuteMarkers(totalMinutes: number, windowMinutes: MomentumWindowMinutes) {
-  const step = windowMinutes / 4;
-  const markers: number[] = [];
-
-  for (let minute = 0; minute <= totalMinutes; minute += step) {
-    markers.push(Number(minute.toFixed(2)));
-  }
-
-  if (markers[markers.length - 1] !== totalMinutes) {
-    markers.push(totalMinutes);
-  }
-
-  return markers;
-}
-
-function formatMomentumMinuteLabel(minute: number) {
-  if (Number.isInteger(minute)) {
-    return `${minute}’`;
-  }
-
-  const fullMinutes = Math.floor(minute);
-  const seconds = Math.round((minute - fullMinutes) * 60);
-
-  return `${fullMinutes}’${String(seconds).padStart(2, '0')}`;
-}
-
-function getMomentumPointIcon(eventType: DevMatchLiveMomentumEventType): MatchEventIconName {
-  switch (eventType) {
-    case 'GOALS':
-      return 'goal';
-    case 'SHOTS':
-      return 'shot';
-    case 'FOULS':
-      return 'foul';
-    case 'SAVES':
-      return 'save';
-    case 'DRIBBLES':
-      return 'dribble';
-    default:
-      return 'all';
-  }
-}
-
 function MatchLiveBenchPanel({
   cardGap,
   cardHeight,
   cardWidth,
   connectedToTabs = false,
+  dragInteractions,
   height,
   players,
   preferVerticalScroll = false,
@@ -1692,6 +1984,7 @@ function MatchLiveBenchPanel({
   cardHeight: number;
   cardWidth: number;
   connectedToTabs?: boolean;
+  dragInteractions: MatchLiveDragInteractions;
   height: number;
   players: DevMatchLiveReservePlayer[];
   preferVerticalScroll?: boolean;
@@ -1724,6 +2017,8 @@ function MatchLiveBenchPanel({
   return (
     <View
       className="overflow-hidden rounded-xl border px-3 py-2"
+      ref={dragInteractions.benchDropRef}
+      onLayout={dragInteractions.onBenchLayout}
       style={{
         backgroundColor: theme.surfaceCard,
         borderColor: theme.borderDefault,
@@ -1748,19 +2043,18 @@ function MatchLiveBenchPanel({
               {...hookProps('team-match-live-bench-panel-grid')}
             >
               {players.map((player) => (
-                <PreMatchPlayerFrameCard
-                  avatarUrl={player.avatarUrl}
-                  height={benchLayout.cardHeight}
+                <MatchLiveDraggableBenchPlayerCard
+                  cardHeight={benchLayout.cardHeight}
+                  cardWidth={benchLayout.cardWidth}
                   hookId={`team-match-live-reserve-player-${player.memberId}`}
-                  jerseyNumber={player.jerseyNumber}
+                  isHidden={dragInteractions.draggingPlayerId === player.memberId}
                   key={player.memberId}
                   mutedWhenUnselected={false}
-                  name={player.displayName}
-                  positionLabels={player.positionLabels}
-                  selected={false}
+                  onDragEnd={dragInteractions.onPlayerDragEnd}
+                  onDragMove={dragInteractions.onPlayerDragMove}
+                  onDragStart={dragInteractions.onPlayerDragStart}
+                  player={player}
                   theme={theme}
-                  usePrimaryFrameWhenUnselected
-                  width={benchLayout.cardWidth}
                 />
               ))}
             </View>
@@ -1772,19 +2066,18 @@ function MatchLiveBenchPanel({
                 {...hookProps('team-match-live-bench-panel-vertical-grid')}
               >
                 {players.map((player) => (
-                  <PreMatchPlayerFrameCard
-                    avatarUrl={player.avatarUrl}
-                    height={benchLayout.cardHeight}
+                  <MatchLiveDraggableBenchPlayerCard
+                    cardHeight={benchLayout.cardHeight}
+                    cardWidth={benchLayout.cardWidth}
                     hookId={`team-match-live-reserve-player-${player.memberId}`}
-                    jerseyNumber={player.jerseyNumber}
+                    isHidden={dragInteractions.draggingPlayerId === player.memberId}
                     key={player.memberId}
                     mutedWhenUnselected={false}
-                    name={player.displayName}
-                    positionLabels={player.positionLabels}
-                    selected={false}
+                    onDragEnd={dragInteractions.onPlayerDragEnd}
+                    onDragMove={dragInteractions.onPlayerDragMove}
+                    onDragStart={dragInteractions.onPlayerDragStart}
+                    player={player}
                     theme={theme}
-                    usePrimaryFrameWhenUnselected
-                    width={benchLayout.cardWidth}
                   />
                 ))}
               </View>
@@ -1796,19 +2089,18 @@ function MatchLiveBenchPanel({
               contentContainerStyle={{ alignItems: 'flex-start', gap: benchLayout.cardGap, paddingRight: 4 }}
             >
               {players.map((player) => (
-                <PreMatchPlayerFrameCard
-                  avatarUrl={player.avatarUrl}
-                  height={benchLayout.cardHeight}
+                <MatchLiveDraggableBenchPlayerCard
+                  cardHeight={benchLayout.cardHeight}
+                  cardWidth={benchLayout.cardWidth}
                   hookId={`team-match-live-reserve-player-${player.memberId}`}
-                  jerseyNumber={player.jerseyNumber}
+                  isHidden={dragInteractions.draggingPlayerId === player.memberId}
                   key={player.memberId}
                   mutedWhenUnselected={false}
-                  name={player.displayName}
-                  positionLabels={player.positionLabels}
-                  selected={false}
+                  onDragEnd={dragInteractions.onPlayerDragEnd}
+                  onDragMove={dragInteractions.onPlayerDragMove}
+                  onDragStart={dragInteractions.onPlayerDragStart}
+                  player={player}
                   theme={theme}
-                  usePrimaryFrameWhenUnselected
-                  width={benchLayout.cardWidth}
                 />
               ))}
             </ScrollView>
@@ -1821,6 +2113,107 @@ function MatchLiveBenchPanel({
           </View>
         )}
       </View>
+    </View>
+  );
+}
+
+function MatchLiveDraggableBenchPlayerCard({
+  cardHeight,
+  cardWidth,
+  hookId,
+  isHidden,
+  mutedWhenUnselected,
+  onDragEnd,
+  onDragMove,
+  onDragStart,
+  player,
+  theme,
+}: {
+  cardHeight: number;
+  cardWidth: number;
+  hookId: string;
+  isHidden: boolean;
+  mutedWhenUnselected: boolean;
+  onDragEnd: (playerId: string, screenPoint: CourtPoint) => void;
+  onDragMove: (playerId: string, screenPoint: CourtPoint) => void;
+  onDragStart: (playerId: string, screenPoint: CourtPoint) => void;
+  player: DevMatchLiveReservePlayer;
+  theme: ReturnType<typeof resolveTeamExperienceTheme>;
+}) {
+  const panResponder = PanResponder.create({
+    onMoveShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponderCapture: () => true,
+    onPanResponderGrant: (event: GestureResponderEvent) => {
+      onDragStart(player.memberId, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
+    },
+    onPanResponderMove: (event: GestureResponderEvent) => {
+      onDragMove(player.memberId, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
+    },
+    onPanResponderRelease: (event: GestureResponderEvent) => {
+      onDragEnd(player.memberId, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
+    },
+    onPanResponderTerminate: (event: GestureResponderEvent) => {
+      onDragEnd(player.memberId, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
+    },
+    onPanResponderTerminationRequest: () => false,
+    onShouldBlockNativeResponder: () => true,
+    onStartShouldSetPanResponder: () => true,
+    onStartShouldSetPanResponderCapture: () => true,
+  });
+
+  return (
+    <View style={[webDragLockStyle, { opacity: isHidden ? 0 : 1 }]} {...panResponder.panHandlers}>
+      <PreMatchPlayerFrameCard
+        avatarUrl={player.avatarUrl}
+        height={cardHeight}
+        hookId={hookId}
+        jerseyNumber={player.jerseyNumber}
+        mutedWhenUnselected={mutedWhenUnselected}
+        name={player.displayName}
+        positionLabels={player.positionLabels}
+        selected={false}
+        theme={theme}
+        usePrimaryFrameWhenUnselected
+        width={cardWidth}
+      />
+    </View>
+  );
+}
+
+function MatchLiveDragPreview({
+  preview,
+  sizing,
+  theme,
+}: {
+  preview: MatchLiveDragPreviewState;
+  sizing: CourtPlayerTokenVisualSizing;
+  theme: ReturnType<typeof resolveTeamExperienceTheme>;
+}) {
+  return (
+    <View
+      pointerEvents="none"
+      className="absolute z-50 items-center justify-center"
+      style={{
+        height: sizing.tokenSize,
+        left: preview.x - sizing.tokenSize / 2,
+        top: preview.y - sizing.tokenSize / 2,
+        width: sizing.tokenSize,
+      }}
+      {...hookProps('team-match-live-drag-preview')}
+    >
+      <CourtPlayerTokenVisual
+        badgeFontSize={sizing.badgeFontSize}
+        badgeSize={sizing.badgeSize}
+        player={{
+          avatarUrl: preview.player.avatarUrl,
+          id: preview.player.memberId,
+          isGoalkeeper: preview.player.isGoalkeeper,
+          label: preview.player.jerseyNumber ? String(preview.player.jerseyNumber) : '',
+          name: preview.player.displayName,
+        }}
+        theme={theme}
+        tokenSize={sizing.tokenSize}
+      />
     </View>
   );
 }
@@ -2068,6 +2461,329 @@ function resolveMatchLiveSizing(
   };
 }
 
+function MatchStartPeriodModal({
+  command,
+  disabled,
+  match,
+  onCancel,
+  onConfirm,
+  opponentCrestUrl,
+  opponentName,
+  teamCrestUrl,
+  teamName,
+  theme,
+}: {
+  command: MatchOperationCommand | null;
+  disabled: boolean;
+  match: MatchLiveScoreState;
+  onCancel: () => void;
+  onConfirm: (command: MatchOperationCommand) => void;
+  opponentCrestUrl: string | null;
+  opponentName: string;
+  teamCrestUrl?: string | null;
+  teamName: string;
+  theme: ReturnType<typeof resolveTeamExperienceTheme>;
+}) {
+  if (!command) {
+    return null;
+  }
+
+  const isSecondHalf = command === 'START_SECOND_HALF';
+
+  return (
+    <Modal animationType="fade" transparent visible>
+      <View className="flex-1 items-center justify-center px-5" style={{ backgroundColor: 'rgba(0,0,0,0.72)' }}>
+        <View className="w-full max-w-[380px] rounded-xl border p-4" style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault }}>
+          {/*<Text className="mb-3 text-center font-slab text-4xl font-bold uppercase" style={{ color: theme.accentPrimary }}>
+            {isSecondHalf ? 'Iniciar 2º tempo' : 'Iniciar 1º tempo'}
+          </Text>*/}
+
+          <View className="mb-4 flex-row items-center justify-center gap-3 mt-5">
+            <MatchStartPeriodTeam name={teamName} crestUrl={teamCrestUrl} theme={theme} direction="left"/>
+            {isSecondHalf ? (
+              <View className="flex-row items-center mt-[-30px]">
+                <Text className="font-slab text-[60px] font-bold" style={{ color: theme.accentPrimary }}>
+                  {match.homeScore}
+                </Text>
+                <Text className="font-slab text-4xl font-bold w-[30px] text-center" style={{ color: theme.accentPrimary }}>
+                  x
+                </Text>
+                <Text className="font-slab text-[60px] font-bold" style={{ color: theme.accentPrimary }}>
+                  {match.awayScore}
+                </Text>
+              </View>
+            ) : (
+              <Text className="font-slab text-4xl font-bold uppercase leading-4 w-[50px] text-center" style={{ color: theme.accentPrimary }}>
+                x
+              </Text>
+            )}
+            <MatchStartPeriodTeam name={opponentName} crestUrl={opponentCrestUrl} theme={theme} direction="right"/>
+          </View>
+
+          {isSecondHalf ? (
+            <Pressable
+              accessibilityRole="button"
+              className="mb-2 min-h-[44px] items-center justify-center rounded-lg border px-4"
+              disabled={disabled}
+              onPress={onCancel}
+              style={{
+                backgroundColor: 'transparent',
+                borderColor: `${theme.borderDefault}66`,
+              }}
+              {...hookProps('team-match-live-start-second-half-cancel')}
+            >
+              <Text className="text-base font-bold leading-5" style={{ color: theme.textMuted }}>
+                Cancelar
+              </Text>
+            </Pressable>
+          ) : null}
+
+          <Pressable
+            accessibilityRole="button"
+            className="h-12 items-center justify-center rounded-md"
+            disabled={disabled}
+            onPress={() => onConfirm(command)}
+            style={{ backgroundColor: disabled ? theme.textMuted : theme.accentPrimary }}
+            {...hookProps(`team-match-live-start-${isSecondHalf ? 'second' : 'first'}-half`)}
+          >
+            <Text className="font-slab text-lg font-bold uppercase" style={{ color: theme.accentOnPrimary }}>
+              {isSecondHalf ? 'Iniciar 2º tempo' : 'Iniciar 1º tempo'}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function MatchStartPeriodTeam({
+  crestUrl,
+  name,
+  theme,
+  direction,
+}: {
+  crestUrl?: string | null;
+  name: string;
+  theme: ReturnType<typeof resolveTeamExperienceTheme>;
+  direction: 'left' | 'right';
+}) {
+  return (
+    <View className="w-[96px] items-center gap-2">
+      <AngledImage
+        backgroundColor="#FFFFFF"
+        fallback={<Ionicons color={theme.accentPrimary} name="shield-outline" size={28} />}
+        height={100}
+        imageStyle={{ height: '105%', width: '105%' }}
+        imageUri={crestUrl}
+        leftBorderColor={theme.accentPrimary}
+        leftBorderWidth={2}
+        resizeMode="contain"
+        rightBorderColor={theme.accentPrimary}
+        rightBorderWidth={2}
+        skewDeg={9}
+        tiltDirection={direction}
+        width={90}
+      />
+      <Text adjustsFontSizeToFit className="text-center font-slab text-2xl font-bold uppercase" minimumFontScale={0.7} numberOfLines={1} style={{ color: theme.accentPrimary }}>
+        {formatScoreHeaderTeamName(name)}
+      </Text>
+    </View>
+  );
+}
+
+function MatchClockControlModal({
+  currentClockSecond,
+  disabled,
+  errorMessage,
+  onClose,
+  onCommand,
+  operationPhase,
+  pendingCommand,
+  theme,
+  visible,
+}: {
+  currentClockSecond: number;
+  disabled: boolean;
+  errorMessage: string | null;
+  onClose: () => void;
+  onCommand: (command: MatchOperationCommand) => void;
+  operationPhase: MatchLiveOperationPhase | null;
+  pendingCommand: MatchOperationCommand | null;
+  theme: ReturnType<typeof resolveTeamExperienceTheme>;
+  visible: boolean;
+}) {
+  const actions = resolveClockControlActions(operationPhase);
+  const primaryAction = actions.find((action) => action.command === 'FINISH_FIRST_HALF');
+  const secondaryActions = primaryAction ? actions.filter((action) => action.command !== primaryAction.command) : actions;
+
+  return (
+    <Modal animationType="fade" transparent visible={visible}>
+      <View className="flex-1 items-center justify-center px-5" style={{ backgroundColor: 'rgba(0,0,0,0.72)' }}>
+        <View className="w-full max-w-[360px] rounded-xl border p-4" style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault }}>
+          <View className="relative mb-4 items-center">
+            <Pressable
+              accessibilityRole="button"
+              className="absolute right-0 top-0 h-9 w-9 items-center justify-center rounded-lg"
+              onPress={onClose}
+              {...hookProps('team-match-live-clock-close')}
+            >
+              <Ionicons color={theme.textPrimary} name="close" size={22} />
+            </Pressable>
+            <View className="items-center pt-1">
+              <Text className="font-slab text-4xl font-bold uppercase" style={{ color: theme.accentPrimary }}>
+                Cronômetro
+              </Text>
+              <Text className="mt-3 font-slab text-[52px] font-bold uppercase leading-[54px]" style={{ color: theme.textPrimary }}>
+                {formatMatchClockLabel(currentClockSecond)}
+              </Text>
+            </View>
+          </View>
+
+          <View className="gap-2">
+            <View className="flex-row gap-2">
+              {secondaryActions.map((action) => (
+                <ClockControlActionButton
+                  action={action}
+                  disabled={disabled}
+                  key={action.command}
+                  onCommand={onCommand}
+                  pending={pendingCommand === action.command}
+                  theme={theme}
+                  variant="secondary"
+                />
+              ))}
+            </View>
+            {primaryAction ? (
+              <ClockControlActionButton
+                action={primaryAction}
+                disabled={disabled}
+                onCommand={onCommand}
+                pending={pendingCommand === primaryAction.command}
+                theme={theme}
+                variant="primary"
+              />
+            ) : null}
+          </View>
+          {errorMessage ? (
+            <Text className="mt-3 text-center font-slab text-base font-bold uppercase" style={{ color: '#FF6B5F' }}>
+              {errorMessage}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function ClockControlActionButton({
+  action,
+  disabled,
+  onCommand,
+  pending,
+  theme,
+  variant,
+}: {
+  action: {
+    command: MatchOperationCommand;
+    danger?: boolean;
+    icon: IoniconName;
+    label: string;
+  };
+  disabled: boolean;
+  onCommand: (command: MatchOperationCommand) => void;
+  pending: boolean;
+  theme: ReturnType<typeof resolveTeamExperienceTheme>;
+  variant: 'primary' | 'secondary';
+}) {
+  const isPrimary = variant === 'primary';
+  const iconColor = action.danger ? '#FF6B5F' : isPrimary ? theme.accentOnPrimary : theme.accentPrimary;
+  const textColor = action.danger ? '#FF6B5F' : isPrimary ? theme.accentOnPrimary : theme.textPrimary;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      className={`${isPrimary ? 'w-full' : 'flex-1'} min-h-[54px] flex-row items-center justify-center gap-2 rounded-lg border px-4`}
+      disabled={disabled}
+      onPress={() => onCommand(action.command)}
+      style={{
+        backgroundColor: action.danger ? '#3A1612' : isPrimary ? theme.accentPrimary : theme.surfaceBase,
+        borderColor: action.danger ? '#B74335' : isPrimary ? theme.accentPrimary : theme.borderDefault,
+        opacity: pending ? 0.65 : 1,
+      }}
+      {...hookProps(`team-match-live-clock-action-${action.command.toLowerCase()}`)}
+    >
+      <Ionicons color={iconColor} name={action.icon} size={20} />
+      <Text className="font-slab text-base font-bold uppercase" style={{ color: textColor }}>
+        {pending ? 'Aplicando...' : action.label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function MatchOperationConfirmationModal({
+  command,
+  disabled,
+  onCancel,
+  onConfirm,
+  theme,
+}: {
+  command: MatchOperationCommand | null;
+  disabled: boolean;
+  onCancel: () => void;
+  onConfirm: (command: MatchOperationCommand) => void;
+  theme: ReturnType<typeof resolveTeamExperienceTheme>;
+}) {
+  if (!command) {
+    return null;
+  }
+
+  const title = command === 'FINISH_FIRST_HALF' ? 'Confirmar fim do 1º tempo' : 'Confirmar término da partida';
+  const body = command === 'FINISH_FIRST_HALF'
+    ? 'Essa ação leva a partida para o intervalo.'
+    : 'Essa ação encerra a operação ao vivo da partida.';
+
+  return (
+    <Modal animationType="fade" transparent visible>
+      <View className="flex-1 items-center justify-center px-5" style={{ backgroundColor: 'rgba(0,0,0,0.78)' }}>
+        <View className="w-full max-w-[360px] rounded-xl border p-4" style={{ backgroundColor: theme.surfaceCard, borderColor: theme.borderDefault }}>
+          <Text className="text-center font-slab text-4xl font-bold uppercase" style={{ color: theme.accentPrimary }}>
+            {title}
+          </Text>
+          <Text className="mb-5 mt-3 text-center text-base" style={{ color: theme.textMuted }}>
+            {body}
+          </Text>
+          <View className="flex-row gap-2">
+            <Pressable
+              accessibilityRole="button"
+              className="min-h-[54px] flex-1 items-center justify-center rounded-lg border px-4"
+              disabled={disabled}
+              onPress={onCancel}
+              style={{ backgroundColor: theme.surfaceBase, borderColor: theme.borderDefault }}
+              {...hookProps('team-match-live-confirmation-cancel')}
+            >
+              <Text className="font-slab text-base font-bold uppercase" style={{ color: theme.textPrimary }}>
+                Cancelar
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              className="min-h-[54px] flex-1 items-center justify-center rounded-lg px-4"
+              disabled={disabled}
+              onPress={() => onConfirm(command)}
+              style={{ backgroundColor: disabled ? theme.textMuted : theme.accentPrimary }}
+              {...hookProps('team-match-live-confirmation-confirm')}
+            >
+              <Text className="font-slab text-base font-bold uppercase" style={{ color: theme.accentOnPrimary }}>
+                Confirmar
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 function resolveMatchLiveLayoutMode(isLandscape: boolean, isTabletLike: boolean): MatchLiveLayoutMode {
   if (isTabletLike) {
     return isLandscape ? 'tabletLandscape' : 'tabletPortrait';
@@ -2076,31 +2792,42 @@ function resolveMatchLiveLayoutMode(isLandscape: boolean, isTabletLike: boolean)
   return isLandscape ? 'phoneLandscape' : 'phonePortrait';
 }
 
-function buildMatchLiveScoreState(lineup: MatchLineup, events: DevMatchLiveMatchEvent[] = []): MatchLiveScoreState {
+function buildMatchLiveScoreState(
+  lineup: MatchLineup,
+  events: DevMatchLiveMatchEvent[] = [],
+  operationPhase: MatchLiveOperationPhase | null = normalizeMatchOperationPhase(lineup.match.operation_phase),
+  currentClockSecond = resolveMatchCurrentClockSecond(events.filter((event) => event.period_phase === resolveCurrentMatchPeriodPhase(operationPhase, events))),
+): MatchLiveScoreState {
   if (events.length > 0) {
     return buildMatchLiveScoreStateFromEvents(events, {
       awayScore: lineup.match.away_score,
+      currentClockSecond,
       homeScore: lineup.match.home_score,
-      operationPhase: lineup.match.operation_phase,
+      operationPhase,
     });
   }
 
   return {
     awayFouls: 0,
     awayScore: lineup.match.away_score,
-    clockLabel: '--:--',
+    clockLabel: currentClockSecond > 0 ? formatMatchClockLabel(currentClockSecond) : '--:--',
     homeFouls: 0,
     homeScore: lineup.match.home_score,
-    periodLabel: resolveMatchLivePeriodLabel(lineup.match.operation_phase),
+    periodLabel: resolveMatchLivePeriodLabel(operationPhase),
   };
 }
 
-function buildPendingMatchLiveScoreState(events: DevMatchLiveMatchEvent[] = []): MatchLiveScoreState {
+function buildPendingMatchLiveScoreState(
+  events: DevMatchLiveMatchEvent[] = [],
+  operationPhase: MatchLiveOperationPhase | null = null,
+  currentClockSecond = resolveMatchCurrentClockSecond(events),
+): MatchLiveScoreState {
   if (events.length > 0) {
     return buildMatchLiveScoreStateFromEvents(events, {
       awayScore: 0,
+      currentClockSecond,
       homeScore: 0,
-      operationPhase: null,
+      operationPhase,
     });
   }
 
@@ -2116,7 +2843,7 @@ function buildPendingMatchLiveScoreState(events: DevMatchLiveMatchEvent[] = []):
 
 function buildMatchLiveScoreStateFromEvents(
   events: DevMatchLiveMatchEvent[],
-  fallback: { awayScore: number; homeScore: number; operationPhase: string | null },
+  fallback: { awayScore: number; currentClockSecond: number; homeScore: number; operationPhase: MatchLiveOperationPhase | null },
 ): MatchLiveScoreState {
   const score = events.reduce(
     (current, event) => {
@@ -2144,29 +2871,16 @@ function buildMatchLiveScoreStateFromEvents(
     },
     { awayFouls: 0, awayScore: 0, goalEventsCount: 0, homeFouls: 0, homeScore: 0 },
   );
-  const currentClockSecond = resolveMatchCurrentClockSecond(events);
   const latestPeriodPhase = resolveLatestMatchEventPeriodPhase(events);
 
   return {
     awayFouls: score.awayFouls,
     awayScore: score.goalEventsCount > 0 ? score.awayScore : fallback.awayScore,
-    clockLabel: currentClockSecond > 0 ? formatMatchClockLabel(currentClockSecond) : '--:--',
+    clockLabel: fallback.currentClockSecond > 0 ? formatMatchClockLabel(fallback.currentClockSecond) : '--:--',
     homeFouls: score.homeFouls,
     homeScore: score.goalEventsCount > 0 ? score.homeScore : fallback.homeScore,
-    periodLabel: latestPeriodPhase ? resolveMatchLivePeriodLabel(latestPeriodPhase) : resolveMatchLivePeriodLabel(fallback.operationPhase),
+    periodLabel: resolveMatchLivePeriodLabel(fallback.operationPhase ?? latestPeriodPhase),
   };
-}
-
-function isGoalEvent(event: DevMatchLiveMatchEvent) {
-  return event.event_type === 'GOAL' || (event.event_type === 'SHOT' && event.shot_outcome === 'GOAL');
-}
-
-function resolveCommittedFoulSide(event: DevMatchLiveMatchEvent) {
-  if (event.metadata?.foul_context === 'SUFFERED') {
-    return event.participant_side === 'HOME' ? 'OPPONENT' : 'HOME';
-  }
-
-  return event.participant_side;
 }
 
 function resolveLatestMatchEventPeriodPhase(events: DevMatchLiveMatchEvent[]) {
@@ -2178,20 +2892,270 @@ function resolveLatestMatchEventPeriodPhase(events: DevMatchLiveMatchEvent[]) {
   return latestEvent?.period_phase ?? null;
 }
 
-function formatMatchClockLabel(clockSecond: number) {
-  const safeClockSecond = Math.max(0, Math.floor(clockSecond));
-  const minutes = Math.floor(safeClockSecond / 60);
-  const seconds = safeClockSecond % 60;
+function sanitizeMatchLiveEvents(events: DevMatchLiveMatchEvent[]) {
+  return events.filter((event) => !isDevSeedOperationalEvent(event));
+}
 
-  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+function isDevSeedOperationalEvent(event: DevMatchLiveMatchEvent) {
+  return event.metadata?.source === 'dev_match_live_seed' && isOperationalMatchEvent(event.event_type);
+}
+
+function isOperationalMatchEvent(eventType: DevMatchLiveMatchEvent['event_type']) {
+  return eventType === 'PERIOD_START'
+    || eventType === 'PERIOD_END'
+    || eventType === 'CLOCK_PAUSE'
+    || eventType === 'CLOCK_RESUME'
+    || eventType === 'MATCH_END';
+}
+
+function normalizeMatchOperationPhase(value: string | null): MatchLiveOperationPhase | null {
+  switch (value) {
+    case 'READY_TO_START':
+    case 'FIRST_HALF_LIVE':
+    case 'FIRST_HALF_PAUSED':
+    case 'HALFTIME':
+    case 'SECOND_HALF_LIVE':
+    case 'SECOND_HALF_PAUSED':
+    case 'COMPLETED':
+    case 'CANCELLED':
+      return value;
+    default:
+      return null;
+  }
+}
+
+function resolveCurrentMatchPeriodPhase(
+  operationPhase: MatchLiveOperationPhase | null,
+  events: DevMatchLiveMatchEvent[] = [],
+): MatchLivePeriodPhase {
+  switch (operationPhase) {
+    case 'SECOND_HALF_LIVE':
+    case 'SECOND_HALF_PAUSED':
+      return 'SECOND_HALF';
+    case 'COMPLETED':
+      return events.some((event) => event.period_phase === 'SECOND_HALF') ? 'SECOND_HALF' : 'FIRST_HALF';
+    case 'HALFTIME':
+      return 'FIRST_HALF';
+    default:
+      return 'FIRST_HALF';
+  }
+}
+
+function hasMatchSecondHalfContext(operationPhase: MatchLiveOperationPhase | null, events: DevMatchLiveMatchEvent[]) {
+  return operationPhase === 'SECOND_HALF_LIVE'
+    || operationPhase === 'SECOND_HALF_PAUSED'
+    || operationPhase === 'COMPLETED'
+    || events.some((event) => event.period_phase === 'SECOND_HALF');
+}
+
+function shouldApplyMatchOperationLocally(command: MatchOperationCommand, operationPhase: MatchLiveOperationPhase | null) {
+  return command === 'START_SECOND_HALF'
+    || operationPhase === 'SECOND_HALF_LIVE'
+    || operationPhase === 'SECOND_HALF_PAUSED';
+}
+
+function applyLocalMatchOperationCommand({
+  clockSecond,
+  command,
+  events,
+  matchId,
+  operationPhase,
+}: {
+  clockSecond: number;
+  command: MatchOperationCommand;
+  events: DevMatchLiveMatchEvent[];
+  matchId: string;
+  operationPhase: MatchLiveOperationPhase | null;
+}) {
+  const nextOperationPhase = resolveLocalMatchOperationPhase(command, operationPhase);
+  const nextClockSecond = command === 'START_SECOND_HALF' ? 0 : clockSecond;
+  const nextEvent = buildLocalMatchOperationEvent({
+    clockSecond: nextClockSecond,
+    command,
+    events,
+    matchId,
+  });
+  const nextEvents = nextEvent ? [...events, nextEvent] : events;
+
+  return {
+    clockSecond: nextClockSecond,
+    events: nextEvents,
+    operationPhase: nextOperationPhase,
+  };
+}
+
+function resolveLocalMatchOperationPhase(
+  command: MatchOperationCommand,
+  operationPhase: MatchLiveOperationPhase | null,
+): MatchLiveOperationPhase {
+  switch (command) {
+    case 'START_SECOND_HALF':
+    case 'RESUME':
+      return 'SECOND_HALF_LIVE';
+    case 'TECHNICAL_TIMEOUT':
+    case 'PAUSE':
+      return 'SECOND_HALF_PAUSED';
+    case 'FINISH_MATCH':
+      return 'COMPLETED';
+    default:
+      return operationPhase ?? 'SECOND_HALF_LIVE';
+  }
+}
+
+function buildLocalMatchOperationEvent({
+  clockSecond,
+  command,
+  events,
+  matchId,
+}: {
+  clockSecond: number;
+  command: MatchOperationCommand;
+  events: DevMatchLiveMatchEvent[];
+  matchId: string;
+}): DevMatchLiveMatchEvent | null {
+  const eventType = resolveLocalMatchOperationEventType(command);
+
+  if (!eventType) {
+    return null;
+  }
+
+  return {
+    clock_second: Math.max(0, Math.floor(clockSecond)),
+    completion_stage: 'MINIMAL',
+    event_order: resolveNextMatchEventOrder(events),
+    event_type: eventType,
+    id: `local-${matchId}-${command.toLowerCase()}-${Date.now()}`,
+    is_quick_mode: true,
+    metadata: {
+      description: `Local operation command: ${command}`,
+      source: 'local_match_operation',
+    },
+    participant_side: 'HOME',
+    period_phase: 'SECOND_HALF',
+    raw_clock_second: Math.max(0, Math.floor(clockSecond)),
+    time_confidence: 'HIGH',
+  };
+}
+
+function resolveLocalMatchOperationEventType(command: MatchOperationCommand): DevMatchLiveMatchEvent['event_type'] | null {
+  switch (command) {
+    case 'START_SECOND_HALF':
+      return 'PERIOD_START';
+    case 'TECHNICAL_TIMEOUT':
+    case 'PAUSE':
+      return 'CLOCK_PAUSE';
+    case 'RESUME':
+      return 'CLOCK_RESUME';
+    case 'FINISH_MATCH':
+      return 'MATCH_END';
+    default:
+      return null;
+  }
+}
+
+function resolveNextMatchEventOrder(events: DevMatchLiveMatchEvent[]) {
+  return events.reduce((maxOrder, event) => Math.max(maxOrder, event.event_order), 0) + 1;
+}
+
+function resolveStartModalCommand(operationPhase: MatchLiveOperationPhase | null, isSecondHalfStartModalVisible: boolean): MatchOperationCommand | null {
+  if (operationPhase === 'READY_TO_START') {
+    return 'START_FIRST_HALF';
+  }
+
+  if (operationPhase === 'HALFTIME' && isSecondHalfStartModalVisible) {
+    return 'START_SECOND_HALF';
+  }
+
+  return null;
+}
+
+function resolveClockControlActions(operationPhase: MatchLiveOperationPhase | null): Array<{
+  command: MatchOperationCommand;
+  danger?: boolean;
+  icon: IoniconName;
+  label: string;
+}> {
+  switch (operationPhase) {
+    case 'FIRST_HALF_LIVE':
+      return [
+        { command: 'TECHNICAL_TIMEOUT', icon: 'timer-outline', label: 'Pausa técnica' },
+        { command: 'PAUSE', icon: 'pause', label: 'Pausar' },
+        { command: 'FINISH_FIRST_HALF', icon: 'flag-outline', label: 'Fim do 1º tempo' },
+      ];
+    case 'FIRST_HALF_PAUSED':
+      return [
+        { command: 'RESUME', icon: 'play', label: 'Retomar 1º tempo' },
+        { command: 'FINISH_FIRST_HALF', icon: 'flag-outline', label: 'Fim do 1º tempo' },
+      ];
+    case 'SECOND_HALF_LIVE':
+      return [
+        { command: 'TECHNICAL_TIMEOUT', icon: 'timer-outline', label: 'Pausa técnica' },
+        { command: 'PAUSE', icon: 'pause', label: 'Pausar' },
+        { command: 'FINISH_MATCH', danger: true, icon: 'stop-circle-outline', label: 'Terminar partida' },
+      ];
+    case 'SECOND_HALF_PAUSED':
+      return [
+        { command: 'RESUME', icon: 'play', label: 'Retomar 2º tempo' },
+        { command: 'FINISH_MATCH', danger: true, icon: 'stop-circle-outline', label: 'Terminar partida' },
+      ];
+    default:
+      return [];
+  }
+}
+
+function shouldCloseClockControlAfterCommand(command: MatchOperationCommand) {
+  return command === 'RESUME'
+    || command === 'FINISH_FIRST_HALF'
+    || command === 'START_SECOND_HALF'
+    || command === 'FINISH_MATCH';
+}
+
+function resolveMatchLiveCourtTokenVisualSizing(
+  baseSizing: ReturnType<typeof resolveResponsiveCourtTokenSizing>,
+  layoutMode: MatchLiveLayoutMode,
+  courtOrientation: CourtOrientation,
+): CourtPlayerTokenVisualSizing {
+  if (layoutMode === 'tabletPortrait') {
+    return courtOrientation === 'vertical'
+      ? {
+          badgeFontSize: 24,
+          badgeSize: baseSizing.courtBadgeSize + 20,
+          tokenSize: baseSizing.courtTokenSize + 30,
+        }
+      : {
+          badgeFontSize: 18,
+          badgeSize: baseSizing.courtBadgeSize + 10,
+          tokenSize: baseSizing.courtTokenSize + 15,
+        };
+  }
+
+  if (layoutMode === 'tabletLandscape') {
+    return courtOrientation === 'vertical'
+      ? {
+          badgeFontSize: 24,
+          badgeSize: baseSizing.courtBadgeSize + 20,
+          tokenSize: baseSizing.courtTokenSize + 30,
+        }
+      : {
+          badgeFontSize: 18,
+          badgeSize: baseSizing.courtBadgeSize + 10,
+          tokenSize: baseSizing.courtTokenSize,
+        };
+  }
+
+  return {
+    badgeFontSize: baseSizing.courtBadgeFontSize ?? Math.round(baseSizing.courtBadgeSize * 0.75),
+    badgeSize: baseSizing.courtBadgeSize,
+    tokenSize: baseSizing.courtTokenSize,
+  };
 }
 
 function resolveMatchLivePeriodLabel(operationPhase: string | null) {
-  if (operationPhase === 'FIRST_HALF') {
+  if (operationPhase === 'FIRST_HALF' || operationPhase === 'FIRST_HALF_LIVE' || operationPhase === 'FIRST_HALF_PAUSED') {
     return '1º tempo';
   }
 
-  if (operationPhase === 'SECOND_HALF') {
+  if (operationPhase === 'SECOND_HALF' || operationPhase === 'SECOND_HALF_LIVE' || operationPhase === 'SECOND_HALF_PAUSED') {
     return '2º tempo';
   }
 
@@ -2419,6 +3383,98 @@ function buildLiveReservePlayersFromLineup(players: MatchLineupPlayer[]): DevMat
       memberId: player.matchPlayerId,
       positionLabels: player.positionLabels,
     }));
+}
+
+function buildInitialMatchLiveCourtPlacements(players: PerspectiveCourtPlayer[]): Record<string, MatchLiveCourtPlacement> {
+  return players.reduce<Record<string, MatchLiveCourtPlacement>>((placements, player) => {
+    placements[player.id] = {
+      courtX: player.courtX,
+      courtY: player.courtY,
+      quadrant: player.quadrant ?? getCourtQuadrant({ x: player.courtX, y: player.courtY }),
+    };
+
+    return placements;
+  }, {});
+}
+
+function buildMatchLiveRosterPlayers(
+  starters: PerspectiveCourtPlayer[],
+  reserves: DevMatchLiveReservePlayer[],
+): MatchLiveRosterPlayer[] {
+  const playersById = new Map<string, MatchLiveRosterPlayer>();
+
+  starters.forEach((player) => {
+    playersById.set(player.id, {
+      avatarUrl: player.avatarUrl ?? null,
+      displayName: player.name,
+      isGoalkeeper: Boolean(player.isGoalkeeper),
+      jerseyNumber: Number.isFinite(Number(player.label)) ? Number(player.label) : null,
+      memberId: player.id,
+      positionLabels: player.isGoalkeeper ? ['GOL'] : [],
+    });
+  });
+
+  reserves.forEach((player) => {
+    playersById.set(player.memberId, {
+      avatarUrl: player.avatarUrl,
+      displayName: player.displayName,
+      isGoalkeeper: player.positionLabels.some(isGoalkeeperLabel),
+      jerseyNumber: player.jerseyNumber,
+      memberId: player.memberId,
+      positionLabels: player.positionLabels,
+    });
+  });
+
+  return Array.from(playersById.values());
+}
+
+function buildMatchLiveCourtPlayers(
+  players: MatchLiveRosterPlayer[],
+  placements: Record<string, MatchLiveCourtPlacement>,
+): PerspectiveCourtPlayer[] {
+  return players.reduce<PerspectiveCourtPlayer[]>((courtPlayers, player) => {
+    const placement = placements[player.memberId];
+
+    if (!placement) {
+      return courtPlayers;
+    }
+
+    courtPlayers.push({
+      avatarUrl: player.avatarUrl,
+      courtX: placement.courtX,
+      courtY: placement.courtY,
+      id: player.memberId,
+      isGoalkeeper: player.isGoalkeeper,
+      label: player.jerseyNumber ? String(player.jerseyNumber) : '',
+      name: player.displayName,
+      quadrant: placement.quadrant,
+    });
+
+    return courtPlayers;
+  }, []);
+}
+
+function buildMatchLiveReservePlayers(
+  players: MatchLiveRosterPlayer[],
+  placements: Record<string, MatchLiveCourtPlacement>,
+): DevMatchLiveReservePlayer[] {
+  return players
+    .filter((player) => !placements[player.memberId])
+    .map((player) => ({
+      avatarUrl: player.avatarUrl,
+      displayName: player.displayName,
+      jerseyNumber: player.jerseyNumber,
+      memberId: player.memberId,
+      positionLabels: player.positionLabels,
+    }));
+}
+
+function measureBounds(ref: RefObject<View | null>, onMeasure: (bounds: LayoutBounds) => void) {
+  requestAnimationFrame(() => {
+    ref.current?.measureInWindow((x, y, width, height) => {
+      onMeasure({ height, width, x, y });
+    });
+  });
 }
 
 function hydrateReservePlayers(players: DevMatchLiveReservePlayer[], hydratedPlayersByMemberId: Map<string, HydratedLivePlayer>) {

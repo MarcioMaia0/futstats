@@ -61,6 +61,27 @@ export type MatchLiveEventsPayload = {
   opponentPlayers: MatchLiveOpponentPlayer[];
 };
 
+export type MatchOperationCommand =
+  | 'START_FIRST_HALF'
+  | 'TECHNICAL_TIMEOUT'
+  | 'PAUSE'
+  | 'RESUME'
+  | 'FINISH_FIRST_HALF'
+  | 'START_SECOND_HALF'
+  | 'FINISH_MATCH';
+
+export type MatchOperationCommandResult = {
+  match: {
+    endedAt: string | null;
+    homeScore: number;
+    id: string;
+    operationPhase: string;
+    opponentScore: number;
+    startedAt: string | null;
+    status: string;
+  };
+};
+
 export type SaveMatchLineupPayload = {
   coachCreatedFromDefault?: boolean;
   confirmedCoachPersonId?: string | null;
@@ -110,6 +131,18 @@ type RpcMatchLiveEventsPayload = {
   current_clock_second?: number | string | null;
   events?: RpcMatchLiveEvent[] | null;
   opponent_players?: RpcMatchLiveOpponentPlayer[] | null;
+};
+
+type RpcMatchOperationCommandResult = {
+  match?: {
+    ended_at?: string | null;
+    home_score?: number | string | null;
+    id?: string | null;
+    operation_phase?: string | null;
+    opponent_score?: number | string | null;
+    started_at?: string | null;
+    status?: string | null;
+  } | null;
 };
 
 type RpcMatchLiveOpponentPlayer = {
@@ -246,6 +279,27 @@ export async function seedMatchLiveEvents(matchId: string, payload: {
   return mapMatchLiveEvents(data as RpcMatchLiveEventsPayload | null);
 }
 
+export async function applyMatchOperationCommand(
+  matchId: string,
+  command: MatchOperationCommand,
+  payload: { clockSecond?: number; metadata?: Record<string, unknown> } = {},
+): Promise<MatchOperationCommandResult> {
+  const { data, error } = await supabase.rpc('apply_match_operation_command', {
+    p_command: command,
+    p_match_id: matchId,
+    p_payload: {
+      clock_second: payload.clockSecond ?? null,
+      metadata: payload.metadata ?? {},
+    },
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  return mapMatchOperationCommandResult(data as RpcMatchOperationCommandResult | null);
+}
+
 export async function fetchLatestTeamMatchLineup(teamId: string): Promise<MatchLineup | null> {
   const { data, error } = await supabase
     .from('matches')
@@ -366,6 +420,26 @@ function mapMatchLiveEvent(event: RpcMatchLiveEvent): DevMatchLiveMatchEvent {
     target_x: mapPercentPoint(event.target_x),
     target_y: mapPercentPoint(event.target_y),
     time_confidence: event.time_confidence ?? 'MEDIUM',
+  };
+}
+
+function mapMatchOperationCommandResult(payload: RpcMatchOperationCommandResult | null): MatchOperationCommandResult {
+  const match = payload?.match;
+
+  if (!match?.id || !match.operation_phase || !match.status) {
+    throw new Error('MATCH_OPERATION_COMMAND_NOT_RETURNED');
+  }
+
+  return {
+    match: {
+      endedAt: match.ended_at ?? null,
+      homeScore: Number(match.home_score ?? 0),
+      id: match.id,
+      operationPhase: match.operation_phase,
+      opponentScore: Number(match.opponent_score ?? 0),
+      startedAt: match.started_at ?? null,
+      status: match.status,
+    },
   };
 }
 
