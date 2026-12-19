@@ -383,7 +383,7 @@ export async function fetchFirstManagedTeam(personId: string, options: { isAppAd
   const [
     { data: modalitiesRows, error: modalitiesError },
     { data: teamSettingsRow, error: teamSettingsError },
-    { data: crestRow, error: crestError },
+    crestUrls,
   ] = await Promise.all([
     supabase
       .from('team_modalities')
@@ -397,9 +397,7 @@ export async function fetchFirstManagedTeam(personId: string, options: { isAppAd
       )
       .eq('team_id', teamId)
       .maybeSingle(),
-    teamRow.crest_media_id
-      ? supabase.from('media_assets').select('public_url').eq('id', teamRow.crest_media_id).maybeSingle()
-      : Promise.resolve({ data: null, error: null }),
+    resolveCrestUrls([teamRow.crest_media_id]),
   ]);
 
   if (modalitiesError) {
@@ -410,11 +408,7 @@ export async function fetchFirstManagedTeam(personId: string, options: { isAppAd
     throw teamSettingsError;
   }
 
-  if (crestError) {
-    throw crestError;
-  }
-
-  const crestUrl: string | null = crestRow?.public_url ?? null;
+  const crestUrl: string | null = teamRow.crest_media_id ? crestUrls.get(teamRow.crest_media_id) ?? null : null;
 
   return {
     id: teamRow.id,
@@ -538,7 +532,7 @@ export async function searchTeamsForJoin(query: string, limit = 10): Promise<Tea
   const [
     { data: pendingRows, error: pendingError },
     { data: membershipRows, error: membershipError },
-    mediaResponse,
+    crestMap,
   ] = await Promise.all([
     supabase
       .from('team_join_requests')
@@ -552,9 +546,7 @@ export async function searchTeamsForJoin(query: string, limit = 10): Promise<Tea
       .eq('person_id', personId)
       .eq('membership_status', 'ACTIVE')
       .in('team_id', teamIds),
-    crestMediaIds.length
-      ? supabase.from('media_assets').select('id, public_url').in('id', crestMediaIds)
-      : Promise.resolve({ data: [], error: null }),
+    resolveCrestUrls(crestMediaIds),
   ]);
 
   if (pendingError) {
@@ -565,13 +557,8 @@ export async function searchTeamsForJoin(query: string, limit = 10): Promise<Tea
     throw membershipError;
   }
 
-  if (mediaResponse.error) {
-    throw mediaResponse.error;
-  }
-
   const pendingTeamIds = new Set((pendingRows ?? []).map((row) => row.team_id as string));
   const memberTeamIds = new Set((membershipRows ?? []).map((row) => row.team_id as string));
-  const crestMap = new Map((mediaResponse.data ?? []).map((row) => [row.id as string, row.public_url as string | null]));
 
   return rows.map((row) => {
     const alreadyMember = memberTeamIds.has(row.id);
@@ -625,30 +612,20 @@ export async function searchTeamsForThemeCopy(query: string, limit = 10): Promis
 
   const [
     { data: settingsRows, error: settingsError },
-    { data: mediaRows, error: mediaError },
+    mediaById,
   ] = await Promise.all([
     supabase
       .from('team_settings')
       .select('team_id, ui_accent_on_primary_color, ui_accent_primary_color, ui_border_default_color, ui_surface_base_color, ui_surface_card_color, ui_text_muted_color, ui_text_primary_color')
       .in('team_id', teamIds),
-    crestMediaIds.length
-      ? supabase
-          .from('media_assets')
-          .select('id, public_url')
-          .in('id', crestMediaIds)
-      : Promise.resolve({ data: [], error: null }),
+    resolveCrestUrls(crestMediaIds),
   ]);
 
   if (settingsError) {
     throw settingsError;
   }
 
-  if (mediaError) {
-    throw mediaError;
-  }
-
   const settingsByTeamId = new Map(((settingsRows ?? []) as Array<TeamThemeSettingsRow & { team_id: string }>).map((row) => [row.team_id, row]));
-  const mediaById = new Map(((mediaRows ?? []) as Array<{ id: string; public_url: string | null }>).map((media) => [media.id, media.public_url]));
 
   return rows.map((team) => ({
     crest_url: team.crest_media_id ? mediaById.get(team.crest_media_id) ?? null : null,
@@ -1416,7 +1393,7 @@ export async function fetchTeamSummary(teamId: string): Promise<TeamSummary | nu
   const [
     { data: modalitiesRows, error: modalitiesError },
     { data: teamSettingsRow, error: teamSettingsError },
-    { data: crestRow, error: crestError },
+    crestUrls,
   ] = await Promise.all([
       supabase
         .from('team_modalities')
@@ -1430,9 +1407,7 @@ export async function fetchTeamSummary(teamId: string): Promise<TeamSummary | nu
         )
         .eq('team_id', teamId)
         .maybeSingle(),
-      teamRow.crest_media_id
-        ? supabase.from('media_assets').select('public_url').eq('id', teamRow.crest_media_id).maybeSingle()
-        : Promise.resolve({ data: null, error: null }),
+      resolveCrestUrls([teamRow.crest_media_id]),
     ]);
 
   if (modalitiesError) {
@@ -1443,11 +1418,7 @@ export async function fetchTeamSummary(teamId: string): Promise<TeamSummary | nu
     throw teamSettingsError;
   }
 
-  if (crestError) {
-    throw crestError;
-  }
-
-  const crestUrl: string | null = crestRow?.public_url ?? null;
+  const crestUrl: string | null = teamRow.crest_media_id ? crestUrls.get(teamRow.crest_media_id) ?? null : null;
 
   return {
     id: teamRow.id,
@@ -1722,6 +1693,22 @@ function normalizeModalities(modalities: SportModality[]) {
 
 function uniqueValues<TValue extends string>(values: TValue[]) {
   return Array.from(new Set(values));
+}
+
+async function resolveCrestUrls(crestMediaIds: Array<string | null | undefined>): Promise<Map<string, string | null>> {
+  const ids = uniqueValues(crestMediaIds.filter((value): value is string => Boolean(value)));
+
+  if (!ids.length) {
+    return new Map();
+  }
+
+  const { data, error } = await supabase.from('media_assets').select('id, public_url').in('id', ids);
+
+  if (error) {
+    throw error;
+  }
+
+  return new Map((data ?? []).map((row) => [row.id as string, (row.public_url as string | null) ?? null]));
 }
 
 function escapeIlikePattern(value: string) {
